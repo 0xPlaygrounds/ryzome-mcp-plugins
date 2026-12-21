@@ -3,7 +3,7 @@ import { createAbsenceStore } from "./absence-store.js";
 import { signInGuildCommands } from "./commands.js";
 import type { BotConfig, Startup } from "./config.js";
 import { createRyzomeConnection, type RyzomeConnection } from "./connection.js";
-import { createDiscordApi } from "./discord-api.js";
+import { createDiscordApi, DiscordApiError } from "./discord-api.js";
 import { createGrantStore } from "./grant-store.js";
 import { describeFailure, type Logger } from "./log.js";
 import { createCallbackHandler } from "./oauth-callback.js";
@@ -12,7 +12,11 @@ import {
 	createRemovalCheck,
 	REMOVAL_CHECK_INTERVAL_MS,
 } from "./removal-check.js";
-import { createInteractionRouter, createSetupRouter } from "./router.js";
+import {
+	createInteractionRouter,
+	createSetupRouter,
+	type InteractionRouter,
+} from "./router.js";
 import { createAccountCheck, createSignedInGateway } from "./ryzome-gateway.js";
 import { createRyzomeOAuth } from "./ryzome-oauth.js";
 import { createFileDownloader } from "./save-file.js";
@@ -129,27 +133,74 @@ async function serve(
 		ryzome = createSignedInGateway(guildId, connection, clientFor);
 	}
 
+	const serveCommands = createInteractionRouter({
+		guildId,
+		editorsRoleId: config.editorsRoleId,
+		discord,
+		library: createStoryLibrary(ryzome, config.ryzomeAppUrl),
+		store,
+		downloadFile: createFileDownloader(),
+		logger,
+		connection,
+	});
+
+	const refuseCommands = createSetupRouter();
+	let registered = false;
+
+	// Until Discord has taken the commands, the bot answers like a copy that
+	// is not set up: PING, and a refusal for everything else.
+	const route: InteractionRouter = (received) =>
+		registered ? serveCommands(received) : refuseCommands(received);
+
 	const server = createBotServer({
 		verifySignature: createSignatureVerifier(config.publicKey),
-		route: createInteractionRouter({
-			guildId,
-			editorsRoleId: config.editorsRoleId,
-			discord,
-			library: createStoryLibrary(ryzome, config.ryzomeAppUrl),
-			store,
-			downloadFile: createFileDownloader(),
-			logger,
-			connection,
-		}),
+		route,
 		logger,
 		callback: connection ? createCallbackHandler(connection) : undefined,
 	});
 
+	/** Whether the bot holds a sign-in or story records for its server. */
+	const holdsRecords = () =>
+		store.newestBundleId(guildId) !== undefined ||
+		(connection !== undefined &&
+			connection.status(guildId).state !== "not-connected");
+
+	/**
+	 * Registers the commands. Discord refuses that with 403 or 404 once the bot
+	 * is no longer in its server. If the bot then still holds that server's
+	 * sign-in or records, it stays up without commands, so the hourly check can
+	 * cancel the sign-in and delete the records. The refusal itself decides
+	 * nothing: only the hourly check says whether the server is gone.
+	 */
+	const registerCommands = async (): Promise<boolean> => {
+		try {
+			await discord.registerGuildCommands();
+		} catch (cause) {
+			const notInServer =
+				cause instanceof DiscordApiError &&
+				(cause.status === 403 || cause.status === 404);
+
+			if (!notInServer || !holdsRecords()) throw cause;
+
+			logger.error("commands_not_registered", {
+				outcome: "kept-running-for-removal-check",
+				...describeFailure(cause),
+				guildId,
+			});
+
+			return false;
+		}
+
+		logger.info("commands_registered", { outcome: credential.mode });
+
+		return true;
+	};
+
 	// A wrong token fails here, before the service reports healthy, so it
-	// shows up as a failed deploy and not as silent commands.
+	// shows up as a failed deploy and not as silent commands. So does a server
+	// the bot is not in, unless there is something of that server's to clean up.
 	settings.onStep?.("register-commands");
-	await discord.registerGuildCommands();
-	logger.info("commands_registered", { outcome: credential.mode });
+	registered = await registerCommands();
 
 	settings.onStep?.("listen");
 
@@ -167,9 +218,23 @@ async function serve(
 	});
 
 	// Once an hour: is the bot still in its server, and is the sign-in due
-	// for its weekly refresh. Neither step throws.
+	// for its weekly refresh. No step throws.
 	const hourly = async () => {
-		await removalCheck.run();
+		const sighting = await removalCheck.run();
+
+		// The bot is back in its server: the commands can be registered now.
+		if (!registered && sighting === "present") {
+			registered = await registerCommands().catch((cause: unknown) => {
+				logger.error("commands_not_registered", {
+					outcome: "failed",
+					...describeFailure(cause),
+					guildId,
+				});
+
+				return false;
+			});
+		}
+
 		await connection?.keepAlive(guildId).catch((cause: unknown) => {
 			logger.error("grant_refresh", {
 				outcome: "failed",

@@ -25,9 +25,12 @@ export interface RemovalCheckSettings {
 	now?: () => number;
 }
 
+/** What one check learned: the server is listed, is not listed, or Discord gave no clear answer. */
+export type Sighting = "present" | "absent" | "unknown";
+
 export interface RemovalCheck {
-	/** Runs the check once. It never throws. */
-	run(): Promise<void>;
+	/** Runs the check once and says what it learned. It never throws. */
+	run(): Promise<Sighting>;
 }
 
 /**
@@ -48,8 +51,10 @@ export function createRemovalCheck(
 	const { guildId, absences, stories, connection, logger } = settings;
 	const now = settings.now ?? Date.now;
 	let missesInARow = 0;
+	/** Set once this absence has been cleaned up, so nothing is tracked after it. */
+	let recordsDeleted = false;
 
-	const check = async () => {
+	const check = async (): Promise<Sighting> => {
 		let guildIds: string[];
 
 		try {
@@ -62,17 +67,21 @@ export function createRemovalCheck(
 				guildId,
 			});
 
-			return;
+			return "unknown";
 		}
 
 		if (guildIds.includes(guildId)) {
 			missesInARow = 0;
+			recordsDeleted = false;
 			absences.clear(guildId);
 
-			return;
+			return "present";
 		}
 
 		missesInARow += 1;
+
+		if (recordsDeleted) return "absent";
+
 		absences.markMissing(guildId, now());
 
 		const missingSince = absences.missingSince(guildId) ?? now();
@@ -84,7 +93,7 @@ export function createRemovalCheck(
 				guildId,
 			});
 
-			return;
+			return "absent";
 		}
 
 		if (now() - missingSince >= DELETE_AFTER_MISSING_MS) {
@@ -95,9 +104,10 @@ export function createRemovalCheck(
 				absences.clear(guildId);
 			}
 
+			recordsDeleted = true;
 			logger.info("removal_check", { outcome: "records-deleted", guildId });
 
-			return;
+			return "absent";
 		}
 
 		const revoked =
@@ -108,18 +118,22 @@ export function createRemovalCheck(
 			attempt: missesInARow,
 			guildId,
 		});
+
+		return "absent";
 	};
 
 	return {
 		async run() {
 			try {
-				await check();
+				return await check();
 			} catch (cause) {
 				logger.error("removal_check", {
 					outcome: "failed",
 					...describeFailure(cause),
 					guildId,
 				});
+
+				return "unknown";
 			}
 		},
 	};

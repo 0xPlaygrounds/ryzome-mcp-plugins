@@ -74,8 +74,11 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 			);
 		}
 
-		await check.run();
+		const sighting = await check.run();
+
 		clock.now += REMOVAL_CHECK_INTERVAL_MS;
+
+		return sighting;
 	};
 
 	const hasStory = () =>
@@ -155,6 +158,27 @@ describe("createRemovalCheck", () => {
 		);
 		expect(fixture.hasStory()).toBe(false);
 		expect(fixture.absences.missingSince(GUILD_ID)).toBeUndefined();
+
+		const cancelAttempts = fixture.connection.endGrant.mock.calls.length;
+
+		// With the records gone there is nothing left to track or to delete.
+		await fixture.runWith("absent");
+		await fixture.runWith("absent");
+
+		expect(fixture.absences.missingSince(GUILD_ID)).toBeUndefined();
+		expect(fixture.connection.disconnect).toHaveBeenCalledOnce();
+		expect(fixture.connection.endGrant).toHaveBeenCalledTimes(cancelAttempts);
+	});
+
+	it("says what each run learned", async () => {
+		const fixture = checkFixture();
+		const learned: string[] = [];
+
+		for (const answer of ["present", "absent", "unknown"] as const) {
+			learned.push(await fixture.runWith(answer));
+		}
+
+		expect(learned).toEqual(["present", "absent", "unknown"]);
 	});
 
 	it("keeps the time of the first miss across a restart, and still needs two fresh misses", async () => {

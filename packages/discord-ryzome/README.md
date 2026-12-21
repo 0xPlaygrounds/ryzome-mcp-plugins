@@ -117,6 +117,8 @@ Discord does not tell this kind of bot that it was removed, so once an hour the 
 - Once the server has been missing for 24 hours, the bot deletes that server's records. With an API key there is no sign-in to cancel, and only this step applies.
 - If the server is listed again before then, nothing more happens. A cancelled sign-in stays cancelled, and someone runs `/ryzome connect`.
 
+A restart does not skip this. Once the bot is out of its server, Discord refuses the command registration, and normally that stops the start. While the bot still holds that server's sign-in or story records, it starts anyway: it answers every command "This bot isn't set up yet", logs why, and lets the hourly check run. The refused registration is not counted as one of the two answers. When Discord lists the server again, the bot registers its commands and serves them. A refused bot token still stops the start, and so does a refused registration when nothing of the server's is stored.
+
 The bot never leaves a server by itself.
 
 ## Discord setup the bot expects
@@ -125,7 +127,7 @@ The bot never leaves a server by itself.
 - In the story forum the bot can view the channel and send messages. That is all it needs to open a post.
 - The Interactions Endpoint URL in the Discord Developer Portal is the bot's public HTTPS address followed by `/interactions`.
 
-The commands are registered for the configured server each time the bot starts: `/story` and `/save`, and `/ryzome` when the bot signs in to Ryzome. If Discord rejects the registration, the bot exits instead of starting. In setup mode nothing is registered.
+The commands are registered for the configured server each time the bot starts: `/story` and `/save`, and `/ryzome` when the bot signs in to Ryzome. If Discord rejects the registration, the bot exits instead of starting, with the one exception described under "When the bot is removed from its server". In setup mode nothing is registered.
 
 With sign-in, the bot's app is also registered once in Ryzome, by a Ryzome admin, as a public client with the redirect address described under Configuration. That registration, like every secret, is made by the account owner and not by this code.
 
