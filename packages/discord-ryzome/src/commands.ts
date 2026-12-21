@@ -1,0 +1,67 @@
+/** Discord's numeric option types for the three kinds this bot uses. */
+export const CommandOptionType = {
+	Subcommand: 1,
+	String: 3,
+	Attachment: 11,
+} as const;
+
+export const SLUG_MAX_LENGTH = 80;
+export const SECTION_MAX_LENGTH = 40;
+export const LINK_MAX_LENGTH = 2000;
+
+/**
+ * The commands registered for the server. They carry no default permission
+ * limit: the bot checks the Editors role itself on every use, because a
+ * server's admins can re-assign who may run a command.
+ */
+export const guildCommands = [
+	{
+		type: 1,
+		name: "story",
+		description: "Story tools",
+		options: [
+			{
+				type: CommandOptionType.Subcommand,
+				name: "new",
+				description: "Open a story post with its own Ryzome bundle",
+				options: [
+					{
+						type: CommandOptionType.String,
+						name: "slug",
+						description: "The story's short working name",
+						required: true,
+						min_length: 1,
+						max_length: SLUG_MAX_LENGTH,
+					},
+					{
+						type: CommandOptionType.String,
+						name: "section",
+						description: "The section, such as News or Sports",
+						required: false,
+						max_length: SECTION_MAX_LENGTH,
+					},
+				],
+			},
+		],
+	},
+	{
+		type: 1,
+		name: "save",
+		description: "Save a link or a file to this story's Ryzome bundle",
+		options: [
+			{
+				type: CommandOptionType.String,
+				name: "link",
+				description: "A web link to save",
+				required: false,
+				max_length: LINK_MAX_LENGTH,
+			},
+			{
+				type: CommandOptionType.Attachment,
+				name: "file",
+				description: "A PDF, Office file or image, up to 20 MB",
+				required: false,
+			},
+		],
+	},
+] as const;

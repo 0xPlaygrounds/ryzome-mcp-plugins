@@ -1,0 +1,73 @@
+import { RyzomeApiError } from "@ryzome-ai/ryzome-core";
+import { DiscordApiError } from "./discord-api.js";
+
+/**
+ * Everything a log line may carry. The set is closed on purpose: there is no
+ * field for a slug, a link, a file name, a user ID, a token or an error
+ * message, so none of them can reach the logs by accident.
+ */
+export interface LogFields {
+	command?: string;
+	outcome?: string;
+	stage?: string;
+	status?: number;
+	code?: number;
+	errorName?: string;
+	bytes?: number;
+	durationMs?: number;
+	attempt?: number;
+	port?: number;
+	interactionId?: string;
+	guildId?: string;
+	threadId?: string;
+}
+
+export interface Logger {
+	info(event: string, fields?: LogFields): void;
+	error(event: string, fields?: LogFields): void;
+}
+
+function writeToStdout(line: string): void {
+	process.stdout.write(`${line}\n`);
+}
+
+export function createLogger(
+	write: (line: string) => void = writeToStdout,
+): Logger {
+	const emit = (level: "info" | "error", event: string, fields?: LogFields) =>
+		write(
+			JSON.stringify({
+				time: new Date().toISOString(),
+				level,
+				event,
+				...fields,
+			}),
+		);
+
+	return {
+		info: (event, fields) => emit("info", event, fields),
+		error: (event, fields) => emit("error", event, fields),
+	};
+}
+
+/**
+ * Reduces a failure to what is safe to log. A Ryzome error's message can hold
+ * the API's response body and the presigned upload URL, and other errors can
+ * quote a link, so only the failing step, the status and the error's name are
+ * kept.
+ */
+export function describeFailure(cause: unknown): LogFields {
+	if (cause instanceof RyzomeApiError) {
+		return { stage: `ryzome:${cause.stage}`, status: cause.status };
+	}
+
+	if (cause instanceof DiscordApiError) {
+		return {
+			stage: `discord:${cause.operation}`,
+			status: cause.status,
+			code: cause.code,
+		};
+	}
+
+	return cause instanceof Error ? { errorName: cause.name } : {};
+}

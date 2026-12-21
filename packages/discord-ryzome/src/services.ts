@@ -1,0 +1,44 @@
+import type { DiscordApi } from "./discord-api.js";
+import type { CommandInteraction } from "./interaction.js";
+import { describeFailure, type Logger } from "./log.js";
+import type { FileDownloader } from "./save-file.js";
+import type { StoryLibrary } from "./story-library.js";
+import type { StoryStore } from "./story-store.js";
+
+/** Everything a command needs, passed in so tests can stand in for the outside world. */
+export interface BotServices {
+	/** The one server this deployment serves. */
+	guildId: string;
+	editorsRoleId: string;
+	discord: DiscordApi;
+	library: StoryLibrary;
+	store: StoryStore;
+	downloadFile: FileDownloader;
+	logger: Logger;
+}
+
+/**
+ * Replaces the private "working" reply with the result. A failure to do so is
+ * logged and swallowed: by then the work itself is done or already reported.
+ */
+export async function finishPrivately(
+	services: BotServices,
+	interaction: CommandInteraction,
+	content: string,
+): Promise<void> {
+	try {
+		await services.discord.editReply(interaction.token, content);
+	} catch (cause) {
+		services.logger.error("reply_failed", {
+			...describeFailure(cause),
+			interactionId: interaction.id,
+		});
+	}
+}
+
+/** A short note for the person, such as " (error 403)", when a status is known. */
+export function errorNote(cause: unknown): string {
+	const { status } = describeFailure(cause);
+
+	return status ? ` (error ${status})` : "";
+}

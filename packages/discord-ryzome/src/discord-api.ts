@@ -1,0 +1,219 @@
+import { setTimeout as sleepFor } from "node:timers/promises";
+import { z } from "zod";
+import { guildCommands } from "./commands.js";
+
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+const USER_AGENT =
+	"DiscordBot (https://github.com/0xPlaygrounds/ryzome-mcp-plugins, 0.1)";
+
+/** Message flag that stops Discord from unfurling the bundle link into a preview. */
+const SUPPRESS_EMBEDS = 1 << 2;
+
+/** Nothing the bot posts may ping a member, a role or everyone. */
+const NO_MENTIONS = { parse: [] };
+
+const REGISTRATION_ATTEMPTS = 3;
+
+export type DiscordOperation =
+	| "registerCommands"
+	| "getStoryForum"
+	| "createStoryPost"
+	| "editReply";
+
+/** Carries the failing call and its status. Discord's response body is not kept. */
+export class DiscordApiError extends Error {
+	readonly operation: DiscordOperation;
+	/** HTTP status, or 0 when the request never got a response. */
+	readonly status: number;
+	/** Discord's own numeric error code, when it sent one. */
+	readonly code?: number;
+
+	constructor(operation: DiscordOperation, status: number, code?: number) {
+		super(`Discord ${operation} failed with status ${status}`);
+		this.name = "DiscordApiError";
+		this.operation = operation;
+		this.status = status;
+		this.code = code;
+	}
+}
+
+export interface StoryPost {
+	name: string;
+	content: string;
+	tagId: string | undefined;
+}
+
+export interface DiscordApi {
+	/** Replaces the server's commands for this app with `/story` and `/save`. */
+	registerGuildCommands(): Promise<void>;
+	/** The ID of a forum tag the bot is allowed to apply, matched by name. */
+	findForumTagId(tagName: string): Promise<string | undefined>;
+	/** Opens a post in the story forum and returns the new post's ID. */
+	createStoryPost(post: StoryPost): Promise<string>;
+	/** Replaces the private "working" reply of a deferred interaction. */
+	editReply(interactionToken: string, content: string): Promise<void>;
+}
+
+export interface DiscordApiSettings {
+	applicationId: string;
+	botToken: string;
+	guildId: string;
+	storyForumChannelId: string;
+	fetch?: typeof fetch;
+	sleep?: (milliseconds: number) => Promise<unknown>;
+}
+
+const errorBodySchema = z.object({ code: z.number().int() });
+
+const forumChannelSchema = z.object({
+	available_tags: z
+		.array(
+			z.object({
+				id: z.string(),
+				name: z.string(),
+				moderated: z.boolean().optional(),
+			}),
+		)
+		.optional(),
+});
+
+const createdPostSchema = z.object({ id: z.string().regex(/^\d{17,20}$/) });
+
+interface DiscordRequest {
+	operation: DiscordOperation;
+	method: "GET" | "PUT" | "POST" | "PATCH";
+	path: string;
+	body?: string;
+	/** Follow-ups are authorised by the interaction token in their path. */
+	withBotToken: boolean;
+}
+
+function isWorthRetrying(status: number): boolean {
+	return status === 0 || status === 429 || status >= 500;
+}
+
+export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
+	const send = settings.fetch ?? fetch;
+	const sleep = settings.sleep ?? sleepFor;
+
+	const request = async (call: DiscordRequest): Promise<Response> => {
+		const headers = new Headers({ "User-Agent": USER_AGENT });
+
+		if (call.withBotToken) {
+			headers.set("Authorization", `Bot ${settings.botToken}`);
+		}
+
+		if (call.body !== undefined) {
+			headers.set("Content-Type", "application/json");
+		}
+
+		const response = await send(`${DISCORD_API_BASE}${call.path}`, {
+			method: call.method,
+			headers,
+			body: call.body,
+		}).catch(() => {
+			throw new DiscordApiError(call.operation, 0);
+		});
+
+		if (response.ok) return response;
+
+		const failure = errorBodySchema.safeParse(
+			await response.json().catch(() => undefined),
+		);
+
+		throw new DiscordApiError(
+			call.operation,
+			response.status,
+			failure.success ? failure.data.code : undefined,
+		);
+	};
+
+	const registerOnce = () =>
+		request({
+			operation: "registerCommands",
+			method: "PUT",
+			path: `/applications/${settings.applicationId}/guilds/${settings.guildId}/commands`,
+			body: JSON.stringify(guildCommands),
+			withBotToken: true,
+		});
+
+	const editReplyOnce = (interactionToken: string, content: string) =>
+		request({
+			operation: "editReply",
+			method: "PATCH",
+			path: `/webhooks/${settings.applicationId}/${interactionToken}/messages/@original`,
+			body: JSON.stringify({ content, allowed_mentions: NO_MENTIONS }),
+			withBotToken: false,
+		});
+
+	return {
+		async registerGuildCommands() {
+			for (let attempt = 1; ; attempt += 1) {
+				try {
+					await registerOnce();
+
+					return;
+				} catch (cause) {
+					const retryable =
+						cause instanceof DiscordApiError && isWorthRetrying(cause.status);
+
+					if (!retryable || attempt >= REGISTRATION_ATTEMPTS) throw cause;
+
+					await sleep(attempt * 1000);
+				}
+			}
+		},
+
+		async findForumTagId(tagName) {
+			const response = await request({
+				operation: "getStoryForum",
+				method: "GET",
+				path: `/channels/${settings.storyForumChannelId}`,
+				withBotToken: true,
+			});
+			const forum = forumChannelSchema.parse(await response.json());
+			const wanted = tagName.toLowerCase();
+
+			// A moderated tag needs Manage Threads, which the bot does not ask for.
+			return forum.available_tags?.find(
+				(tag) => !tag.moderated && tag.name.toLowerCase() === wanted,
+			)?.id;
+		},
+
+		async createStoryPost(post) {
+			const response = await request({
+				operation: "createStoryPost",
+				method: "POST",
+				path: `/channels/${settings.storyForumChannelId}/threads`,
+				body: JSON.stringify({
+					name: post.name,
+					message: {
+						content: post.content,
+						allowed_mentions: NO_MENTIONS,
+						flags: SUPPRESS_EMBEDS,
+					},
+					applied_tags: post.tagId ? [post.tagId] : [],
+				}),
+				withBotToken: true,
+			});
+
+			return createdPostSchema.parse(await response.json()).id;
+		},
+
+		async editReply(interactionToken, content) {
+			try {
+				await editReplyOnce(interactionToken, content);
+			} catch (cause) {
+				// A reply edited before Discord has stored the deferred answer is
+				// not found yet. One later attempt covers that race.
+				const tooEarly =
+					cause instanceof DiscordApiError && cause.status === 404;
+
+				if (!tooEarly) throw cause;
+
+				await sleep(1000);
+				await editReplyOnce(interactionToken, content);
+			}
+		},
+	};
+}
