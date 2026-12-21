@@ -6,8 +6,26 @@ describe("classifyLink", () => {
 		expect(classifyLink("  https://example.com/a?b=c ")).toEqual({
 			kind: "website",
 			url: "https://example.com/a?b=c",
+			title: "example.com/a",
 		});
 	});
+
+	it.each([
+		[
+			"https://www.example.com/news/2026/city-budget/?utm_source=x&token=made-up#part",
+			"example.com/news/2026/city-budget",
+		],
+		["https://example.com", "example.com"],
+		[
+			`https://example.com/${"a".repeat(200)}`,
+			`example.com/${"a".repeat(87)}…`,
+		],
+	])(
+		"titles %s with its site and path, and nothing from the query",
+		(link, title) => {
+			expect(classifyLink(link)).toMatchObject({ kind: "website", title });
+		},
+	);
 
 	it.each([
 		"https://www.youtube.com/watch?v=abcdefghijk",
@@ -18,6 +36,7 @@ describe("classifyLink", () => {
 		expect(classifyLink(link)).toEqual({
 			kind: "youtube",
 			videoId: "abcdefghijk",
+			title: "YouTube video abcdefghijk",
 		});
 	});
 

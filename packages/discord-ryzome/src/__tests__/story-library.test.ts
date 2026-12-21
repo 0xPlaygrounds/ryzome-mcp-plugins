@@ -62,23 +62,31 @@ describe("createStoryLibrary", () => {
 
 		await library.addLink(BUNDLE_ID, {
 			kind: "website",
-			url: "https://example.com/report",
+			url: "https://example.com/report?draft=2",
+			title: "example.com/report",
 		});
 		await library.addLink(BUNDLE_ID, {
 			kind: "youtube",
 			videoId: "abcdefghijk",
+			title: "YouTube video abcdefghijk",
 		});
 
 		expect(ryzome.createDocument.mock.calls).toEqual([
 			[
 				{
+					title: "example.com/report",
 					content: {
 						_type: "Website",
-						_content: { url: "https://example.com/report" },
+						_content: { url: "https://example.com/report?draft=2" },
 					},
 				},
 			],
-			[{ content: { _type: "Youtube", _content: { videoId: "abcdefghijk" } } }],
+			[
+				{
+					title: "YouTube video abcdefghijk",
+					content: { _type: "Youtube", _content: { videoId: "abcdefghijk" } },
+				},
+			],
 		]);
 		expect(ryzome.patchBundle).toHaveBeenCalledWith(BUNDLE_ID, {
 			operations: [{ _type: "addDocument", id: DOCUMENT_ID }],

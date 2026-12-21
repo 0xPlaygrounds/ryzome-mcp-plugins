@@ -80,9 +80,10 @@ export function createStoryLibrary(
 		bundleUrl: (bundleId) => buildDocumentAppUrl(appUrl, bundleId),
 
 		async addLink(bundleId, link) {
-			// Like the app, a link document is created without a title and
-			// Ryzome names it.
+			// Without a title, Ryzome's API files a link as "Untitled Website 1",
+			// so the one made from the link's own text is sent.
 			const document = await ryzome.createDocument({
+				title: link.title,
 				content:
 					link.kind === "youtube"
 						? { _type: "Youtube", _content: { videoId: link.videoId } }

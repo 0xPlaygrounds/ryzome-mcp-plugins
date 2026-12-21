@@ -1,8 +1,15 @@
 import { LINK_MAX_LENGTH } from "./commands.js";
 
+/**
+ * A link as it will be stored. The title is made from the link's own text,
+ * because the bot never opens a link to read the page's title.
+ */
 export type SavableLink =
-	| { kind: "website"; url: string }
-	| { kind: "youtube"; videoId: string };
+	| { kind: "website"; url: string; title: string }
+	| { kind: "youtube"; videoId: string; title: string };
+
+/** Long enough to tell two pages of one site apart in a bundle's list. */
+const TITLE_MAX_LENGTH = 100;
 
 const YOUTUBE_HOSTS = new Set([
 	"youtube.com",
@@ -30,6 +37,21 @@ function youtubeVideoId(url: URL): string | undefined {
 }
 
 /**
+ * The site and the path of an address. The query and the fragment are left
+ * out, because they can carry tracking codes or access tokens and the title
+ * is shown wherever the bundle is listed.
+ */
+function websiteTitle(url: URL): string {
+	const site = url.hostname.replace(/^www\./, "");
+	const path = url.pathname.replace(/\/+$/, "");
+	const title = `${site}${path}`;
+
+	return title.length > TITLE_MAX_LENGTH
+		? `${title.slice(0, TITLE_MAX_LENGTH - 1)}…`
+		: title;
+}
+
+/**
  * Decides how a link is stored. The bot never opens the link: it only reads
  * the text. Returns nothing for anything that is not a plain web address.
  */
@@ -51,6 +73,6 @@ export function classifyLink(text: string): SavableLink | undefined {
 	const videoId = youtubeVideoId(url);
 
 	return videoId
-		? { kind: "youtube", videoId }
-		: { kind: "website", url: url.href };
+		? { kind: "youtube", videoId, title: `YouTube video ${videoId}` }
+		: { kind: "website", url: url.href, title: websiteTitle(url) };
 }

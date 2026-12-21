@@ -81,6 +81,7 @@ describe("/save", () => {
 		expect(library.addLink).toHaveBeenCalledWith(BUNDLE_ID, {
 			kind: "website",
 			url: "https://example.com/report",
+			title: "example.com/report",
 		});
 		expect(discord.editReply).toHaveBeenCalledWith(
 			INTERACTION_TOKEN,

@@ -35,7 +35,7 @@ Give exactly one of `link` or `file`. The command works only inside a post that 
 
 | Kind | Accepted | Refused |
 | --- | --- | --- |
-| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. | Other schemes, and addresses that carry a user name or password. |
+| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. The bot never opens a link, so a saved link is titled with its site and path. | Other schemes, and addresses that carry a user name or password. |
 | File | PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PNG, JPEG, GIF and WebP, up to 20 MB. | Audio and video, text, Markdown and CSV files, every other type, files over 20 MB, and files whose first bytes don't match their type. |
 
 A file is downloaded only from Discord's own file hosts, held in memory, uploaded to Ryzome, and not written to disk.
