@@ -195,6 +195,28 @@ importers:
         specifier: ^5.0.1
         version: 5.0.1(@types/node@24.13.6)(vite@8.3.0(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/discord-ryzome:
+    dependencies:
+      '@ryzome-ai/ryzome-core':
+        specifier: workspace:*
+        version: link:../ryzome-core
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
+    devDependencies:
+      '@biomejs/biome':
+        specifier: ^2.5.14
+        version: 2.5.14
+      '@types/node':
+        specifier: ^24
+        version: 24.13.6
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.1
+        version: 5.0.1(@types/node@24.13.6)(vite@8.3.0(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+
   packages/hermes-ryzome:
     dependencies:
       '@ryzome-ai/ryzome-core':

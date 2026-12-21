@@ -1,0 +1,38 @@
+{
+	"name": "@ryzome-ai/discord-ryzome",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Ryzome for Discord — a small interactions service that files story links and files into Ryzome bundles",
+	"license": "MIT",
+	"type": "module",
+	"packageManager": "pnpm@12.6.0",
+	"engines": {
+		"node": ">=24"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/0xPlaygrounds/ryzome-mcp-plugins.git",
+		"directory": "packages/discord-ryzome"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"start": "node dist/index.js",
+		"test": "vitest run",
+		"test:watch": "vitest watch",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome lint . && tsc --noEmit",
+		"lint:check": "biome lint --diagnostic-level=error .",
+		"format": "biome format --write .",
+		"format:check": "biome format ."
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.14",
+		"@types/node": "^24",
+		"typescript": "^7.0.2",
+		"vitest": "^5.0.1"
+	},
+	"dependencies": {
+		"@ryzome-ai/ryzome-core": "workspace:*",
+		"zod": "^4.6.5"
+	}
+}
