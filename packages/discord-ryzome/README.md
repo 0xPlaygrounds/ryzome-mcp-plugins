@@ -5,6 +5,8 @@ A small Discord bot that files a newsroom's story material into Ryzome bundles. 
 - `/story new slug [section]` opens a post in the server's story forum and creates a Ryzome bundle for that story.
 - `/save link` or `/save file`, used inside a story post, adds one web link or one uploaded file to that story's bundle.
 
+The bot reaches Ryzome in one of two ways. With an API key it acts as the key's account. With "sign in with Ryzome" it holds no key: someone who may manage the server runs `/ryzome connect`, approves the bot in the browser, and the bot acts through that approval until it is ended. The second way adds a third command, `/ryzome`, and is the one meant for a newsroom's own server.
+
 This is a demo. The package is private and is not published to npm. One running copy serves one Discord server.
 
 ## How it works
@@ -17,6 +19,8 @@ Discord sends each command to the bot as a signed HTTPS request (`POST /interact
 4. The bot answers within Discord's three-second limit with a private "working" reply, does the work, and then edits that reply with the result.
 
 Every reply from the bot is visible only to the person who ran the command. The forum post that `/story new` opens is visible to everyone who can see the forum.
+
+With sign-in there is one more address, `GET /oauth/callback`. Ryzome sends the browser there after someone approves the bot. It answers with one of a few fixed pages, sets no cookie, and never repeats anything from the request.
 
 ## Commands
 
@@ -40,6 +44,18 @@ Give exactly one of `link` or `file`. The command works only inside a post that 
 
 A file is downloaded only from Discord's own file hosts, held in memory, uploaded to Ryzome, and not written to disk.
 
+### `/ryzome connect`, `disconnect` and `status`
+
+These exist only when the bot signs in to Ryzome. `connect` and `disconnect` need the Manage Server permission (or Administrator), which the bot reads from Discord's signed request. The editors role is not enough, and is not needed. `status` is open to editors as well.
+
+- **`connect`** answers privately with a sign-in link. The link works once, for 10 minutes, and a newer link cancels an older one. A server gets at most five links an hour. Whoever opens the link decides which Ryzome account is connected, so the person who ran the command should use it themselves. The bot asks for access to documents and files and for nothing else Ryzome offers. If any of that is switched off on the approval page, nothing is connected.
+- **`disconnect`** cancels the sign-in at Ryzome, then deletes the sign-in and this server's story records from the bot. The records go even when Ryzome cannot be reached, and the reply says when Ryzome did not confirm. Bundles already in Ryzome are not touched.
+- **`status`** shows whether Ryzome is connected, since when, and with which permissions. It never shows an account name. The bot does not read one.
+
+While the server has no working sign-in, `/story new` and `/save` answer "Ryzome is disconnected. Someone with Manage Server needs to run /ryzome connect."
+
+Signing in again with the same Ryzome account keeps every story post working. A sign-in by an account that cannot open the server's newest story bundle is refused, because every older post would stop working. To move to another account, run `/ryzome disconnect` first.
+
 ## Configuration
 
 All settings come from environment variables. `.env.example` lists the names. The bot does not read a `.env` file by itself.
@@ -52,23 +68,56 @@ All settings come from environment variables. `.env.example` lists the names. Th
 | `DISCORD_GUILD_ID` | Yes | The one server this copy serves. |
 | `DISCORD_STORY_FORUM_CHANNEL_ID` | Yes | The forum channel where story posts are opened. |
 | `DISCORD_EDITORS_ROLE_ID` | Yes | The role a member needs to use the commands. |
-| `RYZOME_API_KEY` | Yes | The API key of the Ryzome account that owns the story bundles. A secret. |
-| `DISCORD_RYZOME_DB_PATH` | Yes | The path of the SQLite file that holds the story records. |
+| `DISCORD_RYZOME_DB_PATH` | Yes | The path of the SQLite file that holds the bot's records. |
+| `RYZOME_API_KEY` | One way | The API key of the Ryzome account that owns the story bundles. A secret. |
+| `RYZOME_OAUTH_CLIENT_ID` | The other way | The client ID of the sign-in app registered in Ryzome for this bot. Not a secret. Setting it switches the bot to sign-in. |
+| `DISCORD_RYZOME_PUBLIC_URL` | With sign-in | The bot's own public `https` address, with nothing after the host. The sign-in app's redirect address must be this address followed by `/oauth/callback`, character for character. |
+| `DISCORD_RYZOME_TOKEN_KEY` | With sign-in | The key that seals the stored sign-in: 32 random bytes in base64, as `openssl rand -base64 32` prints them. A secret. |
 | `PORT` | No | The port to listen on. Defaults to 3000. |
 | `RYZOME_API_URL` | No | Ryzome's API address, when it isn't the default. Must be `https`. |
 | `RYZOME_APP_URL` | No | Ryzome's app address, used in bundle links. Must be `https`. |
+| `RYZOME_OAUTH_ISSUER` | No | The address of Ryzome's sign-in service, when it isn't the default. Must be `https`, and must belong to the same Ryzome environment as the two addresses above. |
 
-At startup the bot stops with a message that names any variable that is missing or malformed. The message never includes a value.
+Set `RYZOME_API_KEY` or `RYZOME_OAUTH_CLIENT_ID`, never both. With both set the bot refuses to start, so a leftover key cannot quietly stay in use.
 
-The bot acts as the Ryzome account that owns the key, and every story bundle belongs to that account. Use an account that holds only this server's story bundles.
+**A malformed value stops the start.** The message names the variable and never includes a value.
 
-The two secrets are typed into the host by the account owner. Keep them, and all server, channel and role IDs, out of this repository, its issues and its pull requests.
+**A missing value does not stop the start.** While any variable without a default is unset, the bot runs in setup mode, so it can be deployed before every ID and the sign-in app exist:
+
+- `GET /healthz` answers 200, and the log names the variables that are missing.
+- Discord's PING is answered once `DISCORD_PUBLIC_KEY` is set, so the interactions address can be saved in the Developer Portal. Without the public key every interaction gets a 401.
+- No command is registered, every command is answered "This bot isn't set up yet", the callback address does not exist, the SQLite file is not opened, and the bot calls neither Discord nor Ryzome.
+
+With an API key the bot acts as the Ryzome account that owns the key, and every story bundle belongs to that account. With sign-in it acts as the account that approved it. Either way, use an account that holds only this server's story bundles.
+
+The secrets are typed into the host by the account owner. Keep them, and all server, channel and role IDs, out of this repository, its issues and its pull requests.
+
+`DISCORD_RYZOME_TOKEN_KEY` cannot be changed while a server is connected: a sign-in sealed under the old key no longer opens, and the server has to run `/ryzome connect` again. If the key is lost or may have leaked, run `/ryzome disconnect`, set a new key, and connect again.
 
 ## What the bot stores and logs
 
 - **Stored:** one row per story in the SQLite file, holding the server ID, the forum post ID, the bundle ID and the time. No names, slugs, links or files are stored by the bot.
+- **Stored with sign-in:** one row for the server's sign-in, holding the server ID, Ryzome's refresh token sealed with AES-256-GCM under `DISCORD_RYZOME_TOKEN_KEY`, the permissions granted, the Discord ID of the member who ran `/ryzome connect`, and the times it was made and last refreshed. A sealed token opens only under that key and only for the server it was sealed for. Access tokens, sign-in links and their one-time values are kept in memory only. The bot never reads or stores the Ryzome account's name or email.
+- **Stored after a removal:** the server ID and the time the bot was first found to be gone from the server, until the server is seen again or its records are deleted.
 - **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, a duration, a byte count, and the server and post IDs. Slugs, links, file names, user IDs, tokens and error messages are not logged.
-- **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts. Open a new post with `/story new`.
+- **Logged with sign-in:** the outcome of each sign-in, refresh, disconnect and removal check, with the server ID. Tokens, one-time codes, sign-in links and the member's ID are not logged.
+- **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts, and with sign-in the server has to run `/ryzome connect` again. Open a new post with `/story new`.
+
+### How a sign-in is kept alive, and how it ends
+
+Ryzome's access tokens last minutes, so the bot trades its refresh token for new tokens as it goes, about four times an hour while the commands are in use and once a week when they are not. Ryzome replaces the refresh token on every trade, and a used one that is sent a second time ends the whole sign-in. So the bot runs one trade at a time, marks the sign-in in the file before the token leaves, stores the new token before it uses anything, and never sends a token twice. If the answer to a trade is lost, the sign-in is treated as ended and someone runs `/ryzome connect` again. The one exception is a request that provably never left the bot, because the host's name did not resolve or the connection was refused. That one is simply tried again at the next command. A sign-in found mid-trade when the bot starts is treated as ended too.
+
+A sign-in also ends when someone runs `/ryzome disconnect`, when the app is removed in Ryzome's own settings, and when the bot is removed from the server.
+
+### When the bot is removed from its server
+
+Discord does not tell this kind of bot that it was removed, so once an hour the bot asks Discord which servers it is in. It acts only on a clear answer. An error, a rate limit or a timeout counts as no answer.
+
+- After two answers in a row that do not list the server, the bot cancels the sign-in at Ryzome.
+- Once the server has been missing for 24 hours, the bot deletes that server's records. With an API key there is no sign-in to cancel, and only this step applies.
+- If the server is listed again before then, nothing more happens. A cancelled sign-in stays cancelled, and someone runs `/ryzome connect`.
+
+The bot never leaves a server by itself.
 
 ## Discord setup the bot expects
 
@@ -76,7 +125,9 @@ The two secrets are typed into the host by the account owner. Keep them, and all
 - In the story forum the bot can view the channel and send messages. That is all it needs to open a post.
 - The Interactions Endpoint URL in the Discord Developer Portal is the bot's public HTTPS address followed by `/interactions`.
 
-The two commands are registered for the configured server each time the bot starts. If Discord rejects the registration, the bot exits instead of starting.
+The commands are registered for the configured server each time the bot starts: `/story` and `/save`, and `/ryzome` when the bot signs in to Ryzome. If Discord rejects the registration, the bot exits instead of starting. In setup mode nothing is registered.
+
+With sign-in, the bot's app is also registered once in Ryzome, by a Ryzome admin, as a public client with the redirect address described under Configuration. That registration, like every secret, is made by the account owner and not by this code.
 
 ## Running it
 
@@ -92,7 +143,7 @@ pnpm --filter @ryzome-ai/discord-ryzome start
 
 `GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits.
 
-Run one copy only. The story records are in a SQLite file, which cannot be shared between copies.
+Run one copy only. The records are in a SQLite file, which cannot be shared between copies. With sign-in a second copy would also spend the first one's refresh token and end the sign-in.
 
 See [DEPLOY.md](./DEPLOY.md) for the container image and the hosting settings.
 

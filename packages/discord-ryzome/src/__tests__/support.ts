@@ -102,6 +102,17 @@ export interface PayloadOverrides {
 	permissions?: string;
 }
 
+/** Discord's permission bits for Manage Server and Administrator, as it sends them. */
+export const MANAGE_SERVER = "32";
+
+export const ADMINISTRATOR = "8";
+
+export function ryzomeCommand(
+	subcommand: "connect" | "disconnect" | "status",
+): CommandPayload {
+	return { name: "ryzome", options: [{ type: 1, name: subcommand }] };
+}
+
 /** A command interaction as Discord sends it, decoded the way the server decodes it. */
 export function receivedCommand(
 	data: CommandPayload,
