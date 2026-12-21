@@ -53,6 +53,17 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
 	return Buffer.concat(chunks);
 }
 
+/**
+ * The request's path without its query. It is cut, not parsed as a URL: a
+ * path such as "//" makes the URL parser throw, and a throw here would stop
+ * the whole service before any signature was checked.
+ */
+function pathOf(request: IncomingMessage): string {
+	const [path] = (request.url ?? "/").split("?", 1);
+
+	return path ?? "/";
+}
+
 function sendStatus(response: ServerResponse, status: number): void {
 	response.writeHead(status, { "Content-Type": "text/plain" }).end();
 }
@@ -125,7 +136,7 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 	};
 
 	const server: Server = createServer((request, response) => {
-		const { pathname } = new URL(request.url ?? "/", "http://service.invalid");
+		const pathname = pathOf(request);
 
 		if (request.method === "GET" && pathname === "/healthz") {
 			response.writeHead(200, { "Content-Type": "text/plain" }).end("ok");

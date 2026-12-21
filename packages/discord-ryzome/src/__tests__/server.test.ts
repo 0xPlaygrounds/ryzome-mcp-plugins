@@ -70,6 +70,16 @@ describe("createBotServer", () => {
 		expect((await fetch(`${url}/anything-else`)).status).toBe(404);
 	});
 
+	it("answers 404 to a path that is not a valid address, and keeps serving", async () => {
+		const { url } = await startServer(() => privateMessage("unused"));
+
+		for (const path of ["//", "///", "/%5C%5C"]) {
+			expect((await fetch(`${url}${path}`)).status).toBe(404);
+		}
+
+		expect((await fetch(`${url}/healthz`)).status).toBe(200);
+	});
+
 	it("passes a correctly signed interaction to the router and returns its reply", async () => {
 		const { router, url } = await startServer(() => privateMessage("done"));
 
