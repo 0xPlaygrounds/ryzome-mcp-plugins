@@ -45,6 +45,7 @@ export function openStoryStore(path: string): StoryStore {
 	const insert = database.prepare(
 		"INSERT INTO stories (guild_id, thread_id, bundle_id, created_at) VALUES (?, ?, ?, ?)",
 	);
+
 	const select = database.prepare(
 		"SELECT bundle_id FROM stories WHERE guild_id = ? AND thread_id = ?",
 	);

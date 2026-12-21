@@ -122,6 +122,7 @@ export function checkAttachment(attachment: Attachment): AttachmentCheck {
 
 	const extension = extensionOf(attachment.filename);
 	const declaredType = attachment.content_type?.toLowerCase() ?? "";
+
 	const isRecording =
 		declaredType.startsWith("audio/") ||
 		declaredType.startsWith("video/") ||

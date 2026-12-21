@@ -11,6 +11,7 @@ import { type BotServer, createBotServer } from "../server.js";
 import { createSignatureVerifier } from "../signature.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+
 const publicKeyHex = Buffer.from(
 	publicKey.export({ format: "jwk" }).x ?? "",
 	"base64url",
@@ -71,6 +72,7 @@ describe("createBotServer", () => {
 
 	it("passes a correctly signed interaction to the router and returns its reply", async () => {
 		const { router, url } = await startServer(() => privateMessage("done"));
+
 		const response = await fetch(`${url}/interactions`, {
 			method: "POST",
 			headers: signedHeaders(COMMAND_BODY),
@@ -88,6 +90,7 @@ describe("createBotServer", () => {
 	it("answers 401 and reaches no handler when the signature does not hold", async () => {
 		const { router, url } = await startServer(() => privateMessage("unused"));
 		const old = String(Math.floor(Date.now() / 1000) - 3600);
+
 		const attempts = [
 			{ headers: signedHeaders(COMMAND_BODY), body: `${COMMAND_BODY} ` },
 			{ headers: signedHeaders(COMMAND_BODY, old), body: COMMAND_BODY },
@@ -116,6 +119,7 @@ describe("createBotServer", () => {
 	it("answers 400 to a signed body that is not an interaction", async () => {
 		const { router, url } = await startServer(() => privateMessage("unused"));
 		const body = "not json";
+
 		const response = await fetch(`${url}/interactions`, {
 			method: "POST",
 			headers: signedHeaders(body),
@@ -129,6 +133,7 @@ describe("createBotServer", () => {
 	it("refuses a body over the size limit before checking anything", async () => {
 		const { router, url } = await startServer(() => privateMessage("unused"));
 		const body = "x".repeat(1024 * 1024 + 1);
+
 		const status = await fetch(`${url}/interactions`, {
 			method: "POST",
 			headers: signedHeaders(body),
@@ -144,11 +149,13 @@ describe("createBotServer", () => {
 
 	it("sends the reply first and then runs the slower work", async () => {
 		const order: string[] = [];
+
 		const { url } = await startServer(() =>
 			workPrivately(async () => {
 				order.push("follow-up");
 			}),
 		);
+
 		const response = await fetch(`${url}/interactions`, {
 			method: "POST",
 			headers: signedHeaders(COMMAND_BODY),

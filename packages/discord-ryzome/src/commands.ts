@@ -6,7 +6,9 @@ export const CommandOptionType = {
 } as const;
 
 export const SLUG_MAX_LENGTH = 80;
+
 export const SECTION_MAX_LENGTH = 40;
+
 export const LINK_MAX_LENGTH = 2000;
 
 /**

@@ -15,6 +15,7 @@ function discordWith(...responses: Response[]) {
 
 	const sleep = vi.fn(async () => {});
 	const api = createDiscordApi({ ...settings, fetch: send, sleep });
+
 	const sent = (index: number) => {
 		const [url, init] = send.mock.calls[index] ?? [];
 
@@ -44,11 +45,13 @@ describe("createDiscordApi", () => {
 		const { api, sent } = discordWith(
 			Response.json({ id: "400000000000000004" }),
 		);
+
 		const threadId = await api.createStoryPost({
 			name: "@everyone budget",
 			content: "Story bundle: https://ryzome.example/x",
 			tagId: "tag-pitched",
 		});
+
 		const request = sent(0);
 
 		expect(threadId).toBe("400000000000000004");
@@ -71,6 +74,7 @@ describe("createDiscordApi", () => {
 				{ id: "tag-other", name: "Copy", moderated: false },
 			],
 		};
+
 		const { api } = discordWith(Response.json(forum), Response.json({}));
 
 		expect(await api.findForumTagId("Pitched")).toBe("tag-open");
@@ -121,6 +125,7 @@ describe("createDiscordApi", () => {
 				{ status: 401 },
 			),
 		);
+
 		const failure = await failureOf(api.registerGuildCommands());
 
 		expect(send).toHaveBeenCalledOnce();

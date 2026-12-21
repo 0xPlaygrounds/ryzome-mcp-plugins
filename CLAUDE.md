@@ -11,6 +11,7 @@ A pnpm monorepo providing Ryzome canvas tools for AI agents via multiple integra
 - `packages/hermes-ryzome` (`hermes-ryzome-plugin` on PyPI) — Hermes plugin source package. Standard Hermes install repo: `0xPlaygrounds/hermes-ryzome-plugin`. This monorepo copy stays tied to the shared `ryzome-core` development flow.
 - `packages/ryzome-mcp` (`@ryzome-ai/ryzome-mcp`) — MCP server with tools + resources for Claude Code / any MCP client
 - `packages/ryzome-claude-plugin` (`@ryzome-ai/ryzome-claude-plugin`) — Claude Code plugin (skills, agent, hooks)
+- `packages/discord-ryzome` (`@ryzome-ai/discord-ryzome`, private, not published) — Discord interactions service with `/story new` and `/save`, which file story links and files into Ryzome bundles. Uses `ryzome-core` through its public exports only. Needs Node 24 for `node:sqlite`. See its README and DEPLOY.md.
 
 Code for the full Ryzome app is under a collocated monorepo at `../ryzome-monorepo` of this repository.
 

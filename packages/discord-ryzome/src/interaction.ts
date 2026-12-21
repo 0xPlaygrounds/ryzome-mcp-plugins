@@ -68,7 +68,9 @@ const commandInteractionSchema = z.object({
 const interactionKindSchema = z.object({ type: z.number().int() });
 
 export type Attachment = z.infer<typeof attachmentSchema>;
+
 export type CommandOption = z.infer<typeof optionSchema>;
+
 export type CommandInteraction = z.infer<typeof commandInteractionSchema>;
 
 export type ReceivedInteraction =

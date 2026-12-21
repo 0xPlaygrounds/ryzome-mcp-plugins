@@ -169,11 +169,12 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 			server.closeIdleConnections();
 
 			let timer: NodeJS.Timeout | undefined;
+
 			const limit = new Promise<void>((resolve) => {
 				timer = setTimeout(resolve, waitMs);
 			});
 
-			await Promise.race([Promise.allSettled([...working]), limit]);
+			await Promise.race([Promise.allSettled(working), limit]);
 			clearTimeout(timer);
 			server.closeAllConnections();
 			await closed;

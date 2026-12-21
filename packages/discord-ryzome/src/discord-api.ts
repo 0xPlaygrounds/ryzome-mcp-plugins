@@ -3,6 +3,7 @@ import { z } from "zod";
 import { guildCommands } from "./commands.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
+
 const USER_AGENT =
 	"DiscordBot (https://github.com/0xPlaygrounds/ryzome-mcp-plugins, 0.1)";
 
@@ -60,7 +61,7 @@ export interface DiscordApiSettings {
 	guildId: string;
 	storyForumChannelId: string;
 	fetch?: typeof fetch;
-	sleep?: (milliseconds: number) => Promise<unknown>;
+	sleep?: (milliseconds: number) => Promise<void>;
 }
 
 const errorBodySchema = z.object({ code: z.number().int() });
@@ -171,6 +172,7 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 				path: `/channels/${settings.storyForumChannelId}`,
 				withBotToken: true,
 			});
+
 			const forum = forumChannelSchema.parse(await response.json());
 			const wanted = tagName.toLowerCase();
 

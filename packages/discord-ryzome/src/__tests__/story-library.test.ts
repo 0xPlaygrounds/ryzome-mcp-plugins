@@ -7,6 +7,7 @@ const DOCUMENT_ID = "b".repeat(24);
 
 function gateway() {
 	const calls: string[] = [];
+
 	const note =
 		<Arguments extends unknown[], Result>(name: string, result: Result) =>
 		async (..._arguments: Arguments) => {
@@ -14,7 +15,9 @@ function gateway() {
 
 			return result;
 		};
+
 	const document = { _id: { $oid: DOCUMENT_ID } };
+
 	const ryzome = {
 		createBundle: vi.fn(note("createBundle", { _id: { $oid: BUNDLE_ID } })),
 		createDocument: vi.fn(note("createDocument", document)),
@@ -28,13 +31,15 @@ function gateway() {
 		uploadFile: vi.fn(note("uploadFile", undefined)),
 	};
 
-	// SAFETY: the stand-in returns only the fields the library reads from each call.
-	return { ryzome, calls, client: ryzome as unknown as RyzomeGateway };
+	const client: RyzomeGateway = ryzome;
+
+	return { ryzome, calls, client };
 }
 
 describe("createStoryLibrary", () => {
 	it("creates an empty bundle and returns its Ryzome address", async () => {
 		const { ryzome, client } = gateway();
+
 		const bundle = await createStoryLibrary(
 			client,
 			"https://ryzome.example/",

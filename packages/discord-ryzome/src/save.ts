@@ -47,6 +47,7 @@ async function saveLink(
 	services: BotServices,
 ): Promise<void> {
 	const started = Date.now();
+
 	const logged = {
 		command: "save link",
 		guildId: target.guildId,
@@ -91,6 +92,7 @@ async function saveFile(
 ): Promise<void> {
 	const started = Date.now();
 	const bundleUrl = services.library.bundleUrl(target.bundleId);
+
 	const logged = {
 		command: "save file",
 		guildId: target.guildId,
@@ -165,6 +167,7 @@ export function handleSave(
 	services: BotServices,
 ): CommandOutcome {
 	const threadId = interaction.channel_id;
+
 	const bundleId = threadId
 		? services.store.findBundleId(guildId, threadId)
 		: undefined;

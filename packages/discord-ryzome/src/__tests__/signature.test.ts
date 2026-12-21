@@ -9,6 +9,7 @@ const NOW_SECONDS = 1_800_000_000;
 
 function discordKeyPair() {
 	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+
 	const publicKeyHex = Buffer.from(
 		publicKey.export({ format: "jwk" }).x ?? "",
 		"base64url",
@@ -23,10 +24,12 @@ function discordKeyPair() {
 
 describe("createSignatureVerifier", () => {
 	const keys = discordKeyPair();
+
 	const verifySignature = createSignatureVerifier(
 		keys.publicKeyHex,
 		() => NOW_SECONDS * 1000,
 	);
+
 	const timestamp = String(NOW_SECONDS);
 	const body = '{"type":1}';
 

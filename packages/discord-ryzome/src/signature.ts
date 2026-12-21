@@ -4,7 +4,9 @@ import { createPublicKey, verify } from "node:crypto";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 const PUBLIC_KEY_PATTERN = /^[0-9a-f]{64}$/i;
+
 const SIGNATURE_PATTERN = /^[0-9a-f]{128}$/i;
+
 const TIMESTAMP_PATTERN = /^\d{1,12}$/;
 
 /**

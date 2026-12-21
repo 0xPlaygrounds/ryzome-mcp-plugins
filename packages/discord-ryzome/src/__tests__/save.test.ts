@@ -40,6 +40,7 @@ function save(
 describe("/save", () => {
 	it("is refused outside a story post", () => {
 		const { services, library } = storyServices();
+
 		const outcome = handleSave(
 			commandInteraction(saveLinkCommand("https://example.com/report"), {
 				channelId: OTHER_THREAD_ID,
@@ -55,6 +56,7 @@ describe("/save", () => {
 
 	it("does not find a story post under another server's ID", () => {
 		const { services, library } = storyServices();
+
 		const outcome = handleSave(
 			commandInteraction(saveLinkCommand("https://example.com/report")),
 			OTHER_GUILD_ID,
@@ -67,6 +69,7 @@ describe("/save", () => {
 
 	it("adds a link to the bundle recorded for the post", async () => {
 		const { services, library, discord } = storyServices();
+
 		const outcome = save(
 			saveLinkCommand("https://example.com/report"),
 			services,

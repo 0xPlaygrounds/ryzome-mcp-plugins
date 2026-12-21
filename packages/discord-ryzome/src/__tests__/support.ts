@@ -16,16 +16,27 @@ import { openStoryStore } from "../story-store.js";
 
 // Every ID below is made up. None belongs to a real server, role, post or person.
 export const GUILD_ID = "200000000000000001";
+
 export const OTHER_GUILD_ID = "200000000000000002";
+
 export const EDITORS_ROLE_ID = "200000000000000003";
+
 export const OTHER_ROLE_ID = "200000000000000004";
+
 export const STORY_THREAD_ID = "200000000000000005";
+
 export const OTHER_THREAD_ID = "200000000000000006";
+
 export const NEW_THREAD_ID = "200000000000000007";
+
 export const INTERACTION_ID = "200000000000000008";
+
 export const ATTACHMENT_ID = "200000000000000009";
+
 export const BUNDLE_ID = "a".repeat(24);
+
 export const BUNDLE_URL = `https://ryzome.example/workspace?document=${BUNDLE_ID}`;
+
 export const INTERACTION_TOKEN = "made-up-interaction-token";
 
 export function temporaryStorePath(): string {
@@ -35,6 +46,7 @@ export function temporaryStorePath(): string {
 /** Stand-ins for Discord and Ryzome, a real store and a real logger that writes to `logLines`. */
 export function testServices() {
 	const logLines: string[] = [];
+
 	const discord = {
 		registerGuildCommands: vi.fn<DiscordApi["registerGuildCommands"]>(),
 		findForumTagId: vi
@@ -45,6 +57,7 @@ export function testServices() {
 			.mockResolvedValue(NEW_THREAD_ID),
 		editReply: vi.fn<DiscordApi["editReply"]>().mockResolvedValue(),
 	};
+
 	const library = {
 		createStoryBundle: vi
 			.fn<StoryLibrary["createStoryBundle"]>()
@@ -53,8 +66,10 @@ export function testServices() {
 		addLink: vi.fn<StoryLibrary["addLink"]>().mockResolvedValue(),
 		addFile: vi.fn<StoryLibrary["addFile"]>().mockResolvedValue(),
 	};
+
 	const downloadFile = vi.fn<FileDownloader>();
 	const store = openStoryStore(temporaryStorePath());
+
 	const services: BotServices = {
 		guildId: GUILD_ID,
 		editorsRoleId: EDITORS_ROLE_ID,
@@ -87,12 +102,14 @@ export function receivedCommand(
 ): ReceivedInteraction {
 	const guildId =
 		overrides.guildId === undefined ? GUILD_ID : overrides.guildId;
+
 	const payload = {
 		id: INTERACTION_ID,
 		application_id: "200000000000000010",
 		type: 2,
 		token: INTERACTION_TOKEN,
-		...(guildId === null ? {} : { guild_id: guildId }),
+		// Left out of the JSON when the command comes from a direct message.
+		guild_id: guildId ?? undefined,
 		channel_id: overrides.channelId ?? STORY_THREAD_ID,
 		member: {
 			roles: overrides.roles ?? [EDITORS_ROLE_ID],
@@ -100,6 +117,7 @@ export function receivedCommand(
 		},
 		data: { id: "200000000000000012", type: 1, ...data },
 	};
+
 	const received = parseInteraction(Buffer.from(JSON.stringify(payload)));
 
 	if (!received) throw new Error("The test payload is not a valid interaction");

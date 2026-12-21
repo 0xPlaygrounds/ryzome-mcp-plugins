@@ -24,6 +24,7 @@ async function main(): Promise<void> {
 	step = "open-store";
 
 	const store = openStoryStore(config.databasePath);
+
 	const discord = createDiscordApi({
 		applicationId: config.applicationId,
 		botToken: config.botToken,

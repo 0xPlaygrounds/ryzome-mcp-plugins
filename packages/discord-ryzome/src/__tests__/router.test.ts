@@ -82,6 +82,7 @@ describe("createInteractionRouter", () => {
 
 	it("starts the work for an editor in the configured server", () => {
 		const { services } = testServices();
+
 		const outcome = createInteractionRouter(services)(
 			receivedCommand(storyNewCommand("city budget")),
 		);

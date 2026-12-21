@@ -126,6 +126,7 @@ export function handleStoryNew(
 	const slug = cleanLine(
 		optionValue(options, "slug", CommandOptionType.String) ?? "",
 	);
+
 	const section = cleanLine(
 		optionValue(options, "section", CommandOptionType.String) ?? "",
 	);

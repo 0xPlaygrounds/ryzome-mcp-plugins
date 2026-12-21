@@ -64,6 +64,7 @@ describe("hasExpectedContents", () => {
 		const png = Buffer.from([
 			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0,
 		]);
+
 		const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0]);
 
 		expect(
@@ -102,6 +103,7 @@ describe("createFileDownloader", () => {
 		const fetchFile = vi
 			.fn<typeof fetch>()
 			.mockResolvedValue(new Response("%PDF-1.7 made-up"));
+
 		const bytes = await createFileDownloader(fetchFile)(DISCORD_FILE_URL);
 
 		expect(Buffer.from(bytes).toString()).toBe("%PDF-1.7 made-up");
@@ -114,6 +116,7 @@ describe("createFileDownloader", () => {
 	it("stops reading a stream that passes the size limit", async () => {
 		const cancelled = vi.fn();
 		let sent = 0;
+
 		const endless = new ReadableStream<Uint8Array>({
 			pull(controller) {
 				sent += 1;
@@ -121,6 +124,7 @@ describe("createFileDownloader", () => {
 			},
 			cancel: cancelled,
 		});
+
 		const fetchFile = vi
 			.fn<typeof fetch>()
 			.mockResolvedValue(new Response(endless));
@@ -148,6 +152,7 @@ describe("createFileDownloader", () => {
 		const failing = vi
 			.fn<typeof fetch>()
 			.mockRejectedValue(new Error(`fetch failed for ${DISCORD_FILE_URL}`));
+
 		const missing = vi
 			.fn<typeof fetch>()
 			.mockResolvedValue(new Response("gone", { status: 404 }));

@@ -2,15 +2,29 @@ import { createHash } from "node:crypto";
 import { buildDocumentAppUrl, type RyzomeClient } from "@ryzome-ai/ryzome-core";
 import type { SavableLink } from "./save-link.js";
 
-/** The five client calls the bot makes, all public methods of ryzome-core's client. */
-export type RyzomeGateway = Pick<
-	RyzomeClient,
-	| "createBundle"
-	| "createDocument"
-	| "patchBundle"
-	| "requestUploadUrl"
-	| "uploadFile"
->;
+/** The one field the bot reads from a document Ryzome has just created. */
+interface Created {
+	_id: { $oid: string };
+}
+
+/**
+ * The five client calls the bot makes, all public methods of ryzome-core's
+ * client. Each takes the client's own arguments, and each result is narrowed
+ * to the fields the bot reads.
+ */
+export interface RyzomeGateway {
+	createBundle(
+		...input: Parameters<RyzomeClient["createBundle"]>
+	): Promise<Created>;
+	createDocument(
+		...input: Parameters<RyzomeClient["createDocument"]>
+	): Promise<Created>;
+	patchBundle(...input: Parameters<RyzomeClient["patchBundle"]>): Promise<void>;
+	requestUploadUrl(
+		...input: Parameters<RyzomeClient["requestUploadUrl"]>
+	): Promise<{ url: string; fields: Record<string, string> }>;
+	uploadFile(...input: Parameters<RyzomeClient["uploadFile"]>): Promise<void>;
+}
 
 export interface NewStory {
 	title: string;

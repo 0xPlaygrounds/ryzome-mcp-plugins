@@ -64,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): BotConfig {
 			return value ? [[name, value]] : [];
 		}),
 	);
+
 	const parsed = environmentSchema.safeParse(provided);
 
 	if (!parsed.success) {
