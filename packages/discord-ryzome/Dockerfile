@@ -45,8 +45,13 @@ COPY --from=prod-deps /repo ./
 COPY --from=build /repo/packages/canvas-layout-ts/dist packages/canvas-layout-ts/dist
 COPY --from=build /repo/packages/ryzome-core/dist packages/ryzome-core/dist
 COPY --from=build /repo/packages/discord-ryzome/dist packages/discord-ryzome/dist
+COPY --chmod=755 packages/discord-ryzome/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 WORKDIR /repo/packages/discord-ryzome
+# The image runs as the node user. A host that mounts the data volume as root
+# starts the container as root instead; the entrypoint then fixes the owner of
+# the data directory and drops to the node user before the service starts.
 USER node
+ENTRYPOINT ["docker-entrypoint.sh"]
 # Same entry as the "start" script in package.json. The service listens on
 # $PORT and answers GET /healthz.
 CMD ["node", "dist/index.js"]

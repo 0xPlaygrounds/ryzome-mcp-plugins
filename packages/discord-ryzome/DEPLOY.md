@@ -14,6 +14,8 @@ docker build -f packages/discord-ryzome/Dockerfile -t discord-ryzome .
 - It installs only this package and its workspace dependencies, from the frozen lockfile. The other plugins' dependencies never enter the image.
 - The final image holds Node, the production dependencies and the built output. It has no pnpm, no sources and no dev dependencies.
 - It runs as the `node` user and starts `node dist/index.js`, the same entry as the `start` script.
+- Its entrypoint, `docker-entrypoint.sh`, covers a host that mounts the data volume as root. When the container is started as root, the entrypoint gives the data directory to the `node` user and drops to that user before Node starts. Started as any other user, it starts the bot directly.
+- The bot itself exits at once when it finds that it runs as root. So a start that skips the entrypoint fails. It never ends up running as root.
 
 `Dockerfile.dockerignore` keeps `.git`, `node_modules`, `dist` and `.env` files out of the build context.
 
@@ -30,7 +32,8 @@ Two things to keep in step by hand:
 | Health check | `GET /healthz` answers 200 without calling Discord or Ryzome. |
 | Public route | `POST /interactions`, over HTTPS. |
 | Disk | A persistent volume mounted at `/data`. `DISCORD_RYZOME_DB_PATH` names a file on it. |
-| Instances | One. The story records are in a SQLite file, and a SQLite file cannot be shared. |
+| Instances | One. The story records are in a SQLite file, and a SQLite file cannot be shared. The usage limits and the list of recent requests are kept in memory, so they also hold only with one instance, and a restart clears them. |
+| User | Any user but root. A host that has to start the container as root leaves the image's entrypoint in place. |
 | Variables | Listed in this package's README. The bot token and the Ryzome key are typed into the host by the account owner. They are never stored in this repository, in CI or in an issue. |
 
 Server IDs, role IDs, hostnames and newsroom names stay out of this repository, its issues and its pull requests.
@@ -52,12 +55,15 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 | Replicas | 1 | See "Instances" above. |
 | Serverless | Off | A sleeping service could miss Discord's three-second reply window. |
 | Volume | Mounted at `/data` | Holds the SQLite file. |
-| Variable `RAILWAY_RUN_UID` | `0` | Railway mounts volumes as root. Without this the `node` user cannot write to `/data`. |
+| Variable `RAILWAY_RUN_UID` | `0` | Railway mounts volumes as root. This starts the container as root, so the entrypoint can give `/data` to the `node` user. The entrypoint then drops to `node`, and the bot never runs as root. |
+| Custom start command | Empty | For a Dockerfile service, a start command replaces the image's entrypoint. The drop to the `node` user would be skipped, and the bot would refuse to start. |
 | Public domain | Generated after the first good deploy | Railway then finds the port the bot listens on. |
 
 Notes:
 
 - Seal the bot token and the Ryzome key in Railway. A sealed value reaches the service and cannot be read back in the dashboard or through the API.
-- With `RAILWAY_RUN_UID=0` the process runs as root inside its container on Railway. This goes away when the records move from a volume to a database.
+- With `RAILWAY_RUN_UID=0` only the entrypoint runs as root, for the owner change. The bot runs as `node`. To check, read the `listening` line in the deploy log: its `uid` is 1000, the `node` user.
+- If the host does not let the entrypoint change the owner or the user, the deploy fails. It does not fall back to root. The ways out are to run without a volume, where the records are lost on every redeploy, or to move the records to a database.
+- `DISCORD_RYZOME_DB_PATH` names a file in a directory of its own, such as `/data/stories.sqlite`. Started as root, the entrypoint refuses a relative path, the root directory and the bot's own directory, because it changes the owner of everything in that directory.
 - A service with a volume has a short gap on every redeploy, because the old instance stops before the new one starts. Slash commands used in that gap fail and can be run again.
 - Wait for CI looks at every workflow that runs on the commit. A failed publish workflow therefore also holds a bot deploy back. "Deploy Latest Commit" in Railway's command palette deploys by hand.
