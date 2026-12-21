@@ -13,6 +13,7 @@ import type { FileDownloader } from "../save-file.js";
 import type { BotServices } from "../services.js";
 import type { StoryLibrary } from "../story-library.js";
 import { openStoryStore } from "../story-store.js";
+import { createUsageLimits } from "../usage-limits.js";
 
 // Every ID below is made up. None belongs to a real server, role, post or person.
 export const GUILD_ID = "200000000000000001";
@@ -33,6 +34,10 @@ export const INTERACTION_ID = "200000000000000008";
 
 export const ATTACHMENT_ID = "200000000000000009";
 
+export const MEMBER_ID = "200000000000000011";
+
+export const OTHER_MEMBER_ID = "200000000000000013";
+
 export const BUNDLE_ID = "a".repeat(24);
 
 export const BUNDLE_URL = `https://ryzome.example/workspace?document=${BUNDLE_ID}`;
@@ -43,8 +48,11 @@ export function temporaryStorePath(): string {
 	return join(mkdtempSync(join(tmpdir(), "discord-ryzome-")), "stories.sqlite");
 }
 
-/** Stand-ins for Discord and Ryzome, a real store and a real logger that writes to `logLines`. */
-export function testServices() {
+/**
+ * Stand-ins for Discord and Ryzome, a real store, real limits on the given
+ * clock, and a real logger that writes to `logLines`.
+ */
+export function testServices(now: () => number = Date.now) {
 	const logLines: string[] = [];
 
 	const discord = {
@@ -77,6 +85,7 @@ export function testServices() {
 		library,
 		store,
 		downloadFile,
+		limits: createUsageLimits(now),
 		logger: createLogger((line) => logLines.push(line)),
 	};
 
@@ -93,6 +102,8 @@ export interface PayloadOverrides {
 	guildId?: string | null;
 	channelId?: string;
 	roles?: string[];
+	memberId?: string;
+	interactionId?: string;
 }
 
 /** A command interaction as Discord sends it, decoded the way the server decodes it. */
@@ -104,7 +115,7 @@ export function receivedCommand(
 		overrides.guildId === undefined ? GUILD_ID : overrides.guildId;
 
 	const payload = {
-		id: INTERACTION_ID,
+		id: overrides.interactionId ?? INTERACTION_ID,
 		application_id: "200000000000000010",
 		type: 2,
 		token: INTERACTION_TOKEN,
@@ -113,7 +124,10 @@ export function receivedCommand(
 		channel_id: overrides.channelId ?? STORY_THREAD_ID,
 		member: {
 			roles: overrides.roles ?? [EDITORS_ROLE_ID],
-			user: { id: "200000000000000011", username: "made-up-editor" },
+			user: {
+				id: overrides.memberId ?? MEMBER_ID,
+				username: "made-up-editor",
+			},
 		},
 		data: { id: "200000000000000012", type: 1, ...data },
 	};

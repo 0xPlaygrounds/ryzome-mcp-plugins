@@ -58,5 +58,17 @@ describe("loadConfig", () => {
 				RYZOME_API_URL: "http://api.staging.example",
 			}).variables,
 		).toEqual(["RYZOME_API_URL"]);
+		expect(
+			loadConfig({
+				...validEnvironment,
+				RYZOME_APP_URL: "https://app.staging.example",
+			}).ryzomeAppUrl,
+		).toBe("https://app.staging.example");
+		expect(
+			configErrorFor({
+				...validEnvironment,
+				RYZOME_APP_URL: "http://app.staging.example",
+			}).variables,
+		).toEqual(["RYZOME_APP_URL"]);
 	});
 });

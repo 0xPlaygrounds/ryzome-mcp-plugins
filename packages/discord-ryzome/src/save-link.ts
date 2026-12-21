@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { LINK_MAX_LENGTH } from "./commands.js";
 
 /**
@@ -52,6 +53,19 @@ function websiteTitle(url: URL): string {
 }
 
 /**
+ * Whether a host is a name on the public web: not an IP address, and not a
+ * single-label name such as "localhost" or a machine on someone's own network.
+ * The bot never opens a link, but whoever opens it later from the bundle would
+ * be sent to their own machine or network.
+ */
+function isPublicHostName(hostname: string): boolean {
+	// IPv6 hosts keep their brackets, and a fully qualified name may end in a dot.
+	const host = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+
+	return isIP(host) === 0 && host.includes(".");
+}
+
+/**
  * Decides how a link is stored. The bot never opens the link: it only reads
  * the text. Returns nothing for anything that is not a plain web address.
  */
@@ -69,6 +83,8 @@ export function classifyLink(text: string): SavableLink | undefined {
 	if (!isWebAddress || !url.hostname || url.username || url.password) {
 		return undefined;
 	}
+
+	if (!isPublicHostName(url.hostname)) return undefined;
 
 	const videoId = youtubeVideoId(url);
 

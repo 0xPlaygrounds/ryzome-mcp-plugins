@@ -103,9 +103,13 @@ function extensionOf(fileName: string): string {
 	return dot === -1 ? "" : fileName.slice(dot + 1).toLowerCase();
 }
 
-/** Strips control characters, so a file name is safe to use as a title. */
+/**
+ * Strips control characters and Unicode format characters, such as
+ * text-direction overrides, so a file name is safe to use as a title.
+ */
 function cleanFileName(fileName: string): string {
 	return fileName
+		.replace(/\p{Cf}+/gu, "")
 		.replace(/\p{Cc}+/gu, " ")
 		.trim()
 		.slice(0, 120);

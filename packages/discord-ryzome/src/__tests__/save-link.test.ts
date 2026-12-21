@@ -58,4 +58,27 @@ describe("classifyLink", () => {
 	])("refuses %s", (text) => {
 		expect(classifyLink(text)).toBeUndefined();
 	});
+
+	it.each([
+		"http://127.0.0.1/admin",
+		"http://2130706433/",
+		"http://0x7f.1/",
+		"https://192.168.1.10:8443/router",
+		"http://[::1]/",
+		"http://[fd00::1]:3000/",
+		"http://localhost:3000/",
+		"http://localhost./",
+		"https://intranet/wiki",
+	])(
+		"refuses %s, an address or a name that is not on the public web",
+		(text) => {
+			expect(classifyLink(text)).toBeUndefined();
+		},
+	);
+
+	it("still takes a public name written with a closing dot", () => {
+		expect(classifyLink("https://example.com./report")).toMatchObject({
+			kind: "website",
+		});
+	});
 });

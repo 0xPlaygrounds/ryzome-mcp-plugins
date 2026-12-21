@@ -53,7 +53,14 @@ const commandInteractionSchema = z.object({
 	token: z.string().min(1),
 	guild_id: snowflake.optional(),
 	channel_id: snowflake.optional(),
-	member: z.object({ roles: z.array(snowflake) }).optional(),
+	member: z
+		.object({
+			roles: z.array(snowflake),
+			// Read only to count the member's uses against the limits. It stays in
+			// memory and is never stored or logged.
+			user: z.object({ id: snowflake }),
+		})
+		.optional(),
 	data: z.object({
 		name: z.string(),
 		options: z.array(optionSchema).optional(),

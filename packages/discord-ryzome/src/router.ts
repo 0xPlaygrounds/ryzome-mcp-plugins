@@ -8,6 +8,7 @@ import {
 import { handleSave } from "./save.js";
 import type { BotServices } from "./services.js";
 import { handleStoryNew } from "./story-new.js";
+import { type LimitedCommand, limitMessage } from "./usage-limits.js";
 
 export type InteractionRouter = (
 	received: ReceivedInteraction,
@@ -18,6 +19,10 @@ export type InteractionRouter = (
  * command: the server must be the one this deployment serves, and the member
  * must hold the Editors role. Both are read from the signed payload, because
  * a server's admins can change who Discord lets run a command.
+ *
+ * A command that passes its own checks and is about to start work is then
+ * counted against the limits for the member and for the server. A command
+ * that is refused, or answered at once, is not counted.
  */
 export function createInteractionRouter(
 	services: BotServices,
@@ -52,19 +57,48 @@ export function createInteractionRouter(
 		}
 
 		const { name, options } = interaction.data;
-
-		if (name === "save") return handleSave(interaction, guildId, services);
-
 		const subcommand = options?.[0];
+		let command: LimitedCommand;
+		let outcome: CommandOutcome;
 
-		if (
+		if (name === "save") {
+			command = "save";
+			outcome = handleSave(interaction, guildId, services);
+		} else if (
 			name === "story" &&
 			subcommand?.type === CommandOptionType.Subcommand &&
 			subcommand.name === "new"
 		) {
-			return handleStoryNew(interaction, guildId, subcommand.options, services);
+			command = "story new";
+			outcome = handleStoryNew(
+				interaction,
+				guildId,
+				subcommand.options,
+				services,
+			);
+		} else {
+			return privateMessage("I don't know that command.");
 		}
 
-		return privateMessage("I don't know that command.");
+		// No work has started yet: the slower part only runs once the reply is
+		// sent, so a command turned away here has changed nothing.
+		if (!outcome.followUp) return outcome;
+
+		const verdict = services.limits.takeUse(
+			command,
+			guildId,
+			interaction.member.user.id,
+		);
+
+		if (verdict.allowed) return outcome;
+
+		services.logger.info("interaction_refused", {
+			command,
+			outcome: `${verdict.scope}-limit`,
+			interactionId: interaction.id,
+			guildId,
+		});
+
+		return privateMessage(limitMessage(command, verdict));
 	};
 }

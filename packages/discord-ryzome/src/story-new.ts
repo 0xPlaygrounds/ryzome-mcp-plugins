@@ -25,9 +25,14 @@ interface StoryRequest {
 	section: string | undefined;
 }
 
-/** One line of plain text: control characters removed, whitespace collapsed. */
+/**
+ * One line of plain text: control characters removed, whitespace collapsed.
+ * Unicode format characters go too, because a text-direction override would
+ * make a title read differently from what was typed.
+ */
 function cleanLine(text: string): string {
 	return text
+		.replace(/\p{Cf}+/gu, "")
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/g, " ")
 		.trim();
@@ -40,7 +45,7 @@ function failureMessage(step: Step, cause: unknown): string {
 		case "forum":
 			return `I can't see the story forum${note}. Nothing was created. Ask an admin to check the bot's access to it.`;
 		case "bundle":
-			return `Ryzome didn't create the bundle${note}. Nothing was created. Try again.`;
+			return `Ryzome didn't confirm the bundle${note}, so no forum post was opened. A bundle may have been left in Ryzome. Try again.`;
 		case "post":
 			return `I couldn't open the forum post${note}. An empty bundle was left in Ryzome. Check that the bot can post in the story forum, then try again.`;
 		case "record":

@@ -66,7 +66,7 @@ async function saveLink(
 		await finishPrivately(
 			services,
 			interaction,
-			`Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}`,
+			`Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nIts title there is the link's site and path.`,
 		);
 	} catch (cause) {
 		services.logger.error("save", {
@@ -122,7 +122,7 @@ async function saveFile(
 		await finishPrivately(
 			services,
 			interaction,
-			`Saved the file to this story's bundle: ${bundleUrl}`,
+			`Saved the file to this story's bundle: ${bundleUrl}\nRyzome now holds its own copy. Deleting the file in Discord doesn't remove that copy. The holder of the Ryzome account removes it in Ryzome.`,
 		);
 	} catch (cause) {
 		if (cause instanceof FileRefusedError) {
@@ -153,6 +153,44 @@ async function saveFile(
 			interaction,
 			`Ryzome didn't save that file${errorNote(cause)}. Try again.`,
 		);
+	}
+}
+
+/**
+ * Runs one file save, unless as many as the service allows are already under
+ * way. The place is claimed here, inside the work itself, and not when the
+ * command arrives: work that never starts can then never keep a place.
+ */
+async function saveFileInTurn(
+	interaction: CommandInteraction,
+	target: SaveTarget,
+	file: AcceptedFile,
+	services: BotServices,
+): Promise<void> {
+	const finished = services.limits.startFileSave();
+
+	if (!finished) {
+		services.logger.info("save", {
+			command: "save file",
+			outcome: "refused",
+			stage: "busy",
+			guildId: target.guildId,
+			threadId: target.threadId,
+		});
+
+		await finishPrivately(
+			services,
+			interaction,
+			"I'm saving other files right now. Try again in a minute.",
+		);
+
+		return;
+	}
+
+	try {
+		await saveFile(interaction, target, file, services);
+	} finally {
+		finished();
 	}
 }
 
@@ -226,6 +264,6 @@ export function handleSave(
 	}
 
 	return workPrivately(() =>
-		saveFile(interaction, target, check.file, services),
+		saveFileInTurn(interaction, target, check.file, services),
 	);
 }

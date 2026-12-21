@@ -7,18 +7,41 @@ import {
 import type { AddressInfo } from "node:net";
 import { parseInteraction } from "./interaction.js";
 import { describeFailure, type Logger } from "./log.js";
+import { createReplayGuard } from "./replay-guard.js";
 import type { InteractionRouter } from "./router.js";
-import type { SignatureVerifier } from "./signature.js";
+import {
+	MAX_SIGNATURE_AGE_SECONDS,
+	type SignatureVerifier,
+} from "./signature.js";
 
-/** Discord's interaction payloads are a few kilobytes. Anything larger is not one. */
-const MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * Discord's interaction payloads are a few kilobytes. Anything larger is not
+ * one. The body is read before its signature can be checked, so this is also
+ * the memory an unsigned request can hold.
+ */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * Discord and the host's health check open a handful of connections. The cap
+ * bounds what requests that never finish can hold until they time out.
+ */
+const MAX_CONNECTIONS = 100;
 
 const REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * A signature is accepted while its timestamp is within the window on either
+ * side of the service's clock, so one signed request can pass for up to twice
+ * the window. Its ID is remembered that long.
+ */
+const REMEMBER_INTERACTION_MS = 2 * MAX_SIGNATURE_AGE_SECONDS * 1000;
 
 export interface BotServerSettings {
 	verifySignature: SignatureVerifier;
 	route: InteractionRouter;
 	logger: Logger;
+	/** Connections served at once. Further ones are closed as they arrive. */
+	maxConnections?: number;
 }
 
 export interface BotServer {
@@ -68,6 +91,13 @@ function sendStatus(response: ServerResponse, status: number): void {
 	response.writeHead(status, { "Content-Type": "text/plain" }).end();
 }
 
+/** Answers 413 and closes the connection, so the rest of the body is never read. */
+function refuseBody(request: IncomingMessage, response: ServerResponse): void {
+	response
+		.writeHead(413, { "Content-Type": "text/plain", Connection: "close" })
+		.end(() => request.destroy());
+}
+
 /**
  * The service's two routes. `GET /healthz` answers without calling anything.
  * `POST /interactions` checks Discord's signature on the raw body before the
@@ -77,6 +107,7 @@ function sendStatus(response: ServerResponse, status: number): void {
 export function createBotServer(settings: BotServerSettings): BotServer {
 	const { verifySignature, route, logger } = settings;
 	const working = new Set<Promise<void>>();
+	const interactions = createReplayGuard(REMEMBER_INTERACTION_MS);
 
 	const startFollowUp = (followUp: () => Promise<void>) => {
 		const work = followUp()
@@ -94,12 +125,18 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 		request: IncomingMessage,
 		response: ServerResponse,
 	) => {
+		// A body that declares itself too large is refused before any of it is
+		// read. One that declares nothing, or lies, is cut off as it arrives.
+		if (Number(header(request, "content-length")) > MAX_BODY_BYTES) {
+			refuseBody(request, response);
+
+			return;
+		}
+
 		const rawBody = await readBody(request);
 
 		if (!rawBody) {
-			response
-				.writeHead(413, { "Content-Type": "text/plain", Connection: "close" })
-				.end(() => request.destroy());
+			refuseBody(request, response);
 
 			return;
 		}
@@ -121,6 +158,21 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 
 		if (!received) {
 			sendStatus(response, 400);
+
+			return;
+		}
+
+		// Discord sends an interaction once. The same ID a second time is a
+		// captured request sent again while its signature is still accepted.
+		if (
+			received.kind === "command" &&
+			!interactions.firstSight(received.interaction.id)
+		) {
+			logger.info("interaction_refused", {
+				outcome: "repeat",
+				interactionId: received.interaction.id,
+			});
+			sendStatus(response, 409);
 
 			return;
 		}
@@ -158,6 +210,7 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 	});
 
 	server.requestTimeout = REQUEST_TIMEOUT_MS;
+	server.maxConnections = settings.maxConnections ?? MAX_CONNECTIONS;
 
 	return {
 		listen(port) {

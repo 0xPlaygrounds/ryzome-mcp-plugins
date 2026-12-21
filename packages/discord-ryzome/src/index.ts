@@ -3,12 +3,14 @@ import { RyzomeClient } from "@ryzome-ai/ryzome-core";
 import { ConfigError, loadConfig } from "./config.js";
 import { createDiscordApi } from "./discord-api.js";
 import { createLogger, describeFailure } from "./log.js";
+import { RootUserError, refuseRootUser } from "./process-user.js";
 import { createInteractionRouter } from "./router.js";
 import { createFileDownloader } from "./save-file.js";
 import { createBotServer } from "./server.js";
 import { createSignatureVerifier } from "./signature.js";
 import { createStoryLibrary } from "./story-library.js";
 import { openStoryStore } from "./story-store.js";
+import { createUsageLimits } from "./usage-limits.js";
 
 /** How long a shutdown waits for saves that are already under way. */
 const SHUTDOWN_WAIT_MS = 25_000;
@@ -19,6 +21,11 @@ const logger = createLogger();
 let step = "config";
 
 async function main(): Promise<void> {
+	// Before anything else: as root the service reads no secret and opens no file.
+	const uid = process.getuid?.();
+
+	refuseRootUser(uid);
+
 	const config = loadConfig(process.env);
 
 	step = "open-store";
@@ -50,6 +57,7 @@ async function main(): Promise<void> {
 			library: createStoryLibrary(ryzome, config.ryzomeAppUrl),
 			store,
 			downloadFile: createFileDownloader(),
+			limits: createUsageLimits(),
 			logger,
 		}),
 		logger,
@@ -65,7 +73,8 @@ async function main(): Promise<void> {
 
 	const port = await server.listen(config.port);
 
-	logger.info("listening", { port });
+	// The user ID shows on the host that the service did not start as root.
+	logger.info("listening", { port, uid });
 
 	const shutDown = () => {
 		logger.info("shutting_down");
@@ -80,8 +89,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((cause: unknown) => {
-	if (cause instanceof ConfigError) {
-		// The message names the variables and holds none of their values.
+	if (cause instanceof ConfigError || cause instanceof RootUserError) {
+		// A config message names the variables and holds none of their values.
 		process.stderr.write(`${cause.message}\n`);
 	} else {
 		const failure = describeFailure(cause);
