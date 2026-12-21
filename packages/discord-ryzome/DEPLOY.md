@@ -46,7 +46,9 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 | Variable `RAILWAY_DOCKERFILE_PATH` | `/packages/discord-ryzome/Dockerfile` | Railway looks for a Dockerfile at the root unless this is set. |
 | Watch paths | `/packages/discord-ryzome/**`, `/packages/ryzome-core/**`, `/packages/canvas-layout-ts/**`, `/pnpm-lock.yaml`, `/pnpm-workspace.yaml`, `/package.json` | A change to another plugin does not redeploy the bot. |
 | Healthcheck path | `/healthz` | A deploy goes live only after this answers 200. |
+| Variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `30` | Railway gives a stopping instance 0 seconds between SIGTERM and SIGKILL unless this is set. The bot waits up to 25 seconds for saves in progress when it is told to stop. |
 | Wait for CI | On | A commit whose GitHub workflows fail is not deployed. |
+| Automatic deploys | Off after the first good deploy | While they are on, every commit on the connected branch is deployed and runs with the service's secrets. Keep them off until the package has a named owner and required review. "Deploy Latest Commit" in Railway's command palette deploys by hand. |
 | Replicas | 1 | See "Instances" above. |
 | Serverless | Off | A sleeping service could miss Discord's three-second reply window. |
 | Volume | Mounted at `/data` | Holds the SQLite file. |
