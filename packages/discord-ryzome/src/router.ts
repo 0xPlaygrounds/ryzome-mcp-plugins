@@ -1,12 +1,16 @@
 import { CommandOptionType } from "./commands.js";
+import { NotConnectedError, RyzomeUnreachableError } from "./connection.js";
 import {
+	type CommandInteraction,
 	type CommandOutcome,
 	pong,
 	privateMessage,
 	type ReceivedInteraction,
 } from "./interaction.js";
+import { describeFailure } from "./log.js";
+import { DISCONNECTED_MESSAGE, handleRyzome } from "./ryzome-command.js";
 import { handleSave } from "./save.js";
-import type { BotServices } from "./services.js";
+import { type BotServices, finishPrivately } from "./services.js";
 import { handleStoryNew } from "./story-new.js";
 
 export type InteractionRouter = (
@@ -14,10 +18,109 @@ export type InteractionRouter = (
 ) => CommandOutcome;
 
 /**
+ * The router of a copy that is not set up yet. It answers Discord's PING, so
+ * the interactions address can be saved, and refuses everything else.
+ */
+export function createSetupRouter(): InteractionRouter {
+	return (received) =>
+		received.kind === "ping"
+			? { reply: pong }
+			: privateMessage("This bot isn't set up yet.");
+}
+
+/**
+ * In sign-in mode, makes sure the server's sign-in gives a current access
+ * token before a command's work starts. A sign-in that has just ended is
+ * then reported as that, before anything is created anywhere.
+ */
+function afterSignInCheck(
+	outcome: CommandOutcome,
+	interaction: CommandInteraction,
+	services: BotServices,
+): CommandOutcome {
+	const { connection, guildId } = services;
+	const { followUp } = outcome;
+
+	if (!connection || !followUp) return outcome;
+
+	const refuse = async (cause: unknown) => {
+		if (cause instanceof NotConnectedError) {
+			await finishPrivately(services, interaction, DISCONNECTED_MESSAGE);
+
+			return;
+		}
+
+		if (cause instanceof RyzomeUnreachableError) {
+			await finishPrivately(
+				services,
+				interaction,
+				"I couldn't reach Ryzome's sign-in service. Nothing was created or saved. Try again in a minute.",
+			);
+
+			return;
+		}
+
+		await finishPrivately(
+			services,
+			interaction,
+			"Something went wrong before I could start. Nothing was created or saved. Try again.",
+		);
+	};
+
+	return {
+		reply: outcome.reply,
+		followUp: async () => {
+			try {
+				await connection.accessToken(guildId);
+			} catch (cause) {
+				services.logger.info("interaction_refused", {
+					outcome: "no-access-token",
+					...describeFailure(cause),
+					interactionId: interaction.id,
+					guildId,
+				});
+
+				await refuse(cause);
+
+				return;
+			}
+
+			await followUp();
+		},
+	};
+}
+
+function runCommand(
+	interaction: CommandInteraction,
+	guildId: string,
+	services: BotServices,
+): CommandOutcome {
+	const { name, options } = interaction.data;
+
+	if (name === "save") return handleSave(interaction, guildId, services);
+
+	const subcommand = options?.[0];
+
+	if (
+		name === "story" &&
+		subcommand?.type === CommandOptionType.Subcommand &&
+		subcommand.name === "new"
+	) {
+		return handleStoryNew(interaction, guildId, subcommand.options, services);
+	}
+
+	return privateMessage("I don't know that command.");
+}
+
+/**
  * Decides what a verified interaction may do. Two gates come before any
- * command: the server must be the one this deployment serves, and the member
- * must hold the Editors role. Both are read from the signed payload, because
- * a server's admins can change who Discord lets run a command.
+ * story command: the server must be the one this deployment serves, and the
+ * member must hold the Editors role. Both are read from the signed payload,
+ * because a server's admins can change who Discord lets run a command.
+ *
+ * `/ryzome` comes after the server gate and has its own gate, since the
+ * person who connects Ryzome need not be an editor. In sign-in mode the story
+ * commands are refused while the server has no working sign-in.
  */
 export function createInteractionRouter(
 	services: BotServices,
@@ -41,6 +144,10 @@ export function createInteractionRouter(
 			return privateMessage("This bot isn't set up for this server.");
 		}
 
+		if (interaction.data.name === "ryzome") {
+			return handleRyzome(interaction, guildId, services);
+		}
+
 		if (!interaction.member?.roles.includes(services.editorsRoleId)) {
 			services.logger.info("interaction_refused", {
 				outcome: "not-an-editor",
@@ -51,20 +158,23 @@ export function createInteractionRouter(
 			return privateMessage("Only editors can use this command.");
 		}
 
-		const { name, options } = interaction.data;
-
-		if (name === "save") return handleSave(interaction, guildId, services);
-
-		const subcommand = options?.[0];
-
 		if (
-			name === "story" &&
-			subcommand?.type === CommandOptionType.Subcommand &&
-			subcommand.name === "new"
+			services.connection &&
+			services.connection.status(guildId).state !== "connected"
 		) {
-			return handleStoryNew(interaction, guildId, subcommand.options, services);
+			services.logger.info("interaction_refused", {
+				outcome: "disconnected",
+				interactionId: interaction.id,
+				guildId,
+			});
+
+			return privateMessage(DISCONNECTED_MESSAGE);
 		}
 
-		return privateMessage("I don't know that command.");
+		return afterSignInCheck(
+			runCommand(interaction, guildId, services),
+			interaction,
+			services,
+		);
 	};
 }

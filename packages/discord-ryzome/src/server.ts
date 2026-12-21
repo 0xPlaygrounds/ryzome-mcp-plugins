@@ -5,6 +5,7 @@ import {
 	type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { OAUTH_CALLBACK_PATH } from "./config.js";
 import { parseInteraction } from "./interaction.js";
 import { describeFailure, type Logger } from "./log.js";
 import type { InteractionRouter } from "./router.js";
@@ -15,10 +16,21 @@ const MAX_BODY_BYTES = 1024 * 1024;
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/** A whole answer to the browser: a status and a page of fixed text. */
+export interface CallbackPage {
+	status: number;
+	html: string;
+}
+
+/** Answers the sign-in callback from the query of the request. */
+export type CallbackHandler = (query: URLSearchParams) => Promise<CallbackPage>;
+
 export interface BotServerSettings {
 	verifySignature: SignatureVerifier;
 	route: InteractionRouter;
 	logger: Logger;
+	/** Serves `GET /oauth/callback`. Without it that path does not exist. */
+	callback?: CallbackHandler;
 }
 
 export interface BotServer {
@@ -64,19 +76,63 @@ function pathOf(request: IncomingMessage): string {
 	return path ?? "/";
 }
 
+/** The request's query, or an empty one. Reading it cannot throw. */
+function queryOf(request: IncomingMessage): URLSearchParams {
+	const url = request.url ?? "";
+	const start = url.indexOf("?");
+
+	return new URLSearchParams(start < 0 ? "" : url.slice(start + 1));
+}
+
+/**
+ * The callback page's headers. The address of this page holds a one-time
+ * code, so the page is never stored, never sent on as a referrer, loads
+ * nothing and cannot be framed.
+ */
+const CALLBACK_HEADERS = {
+	"Content-Type": "text/html; charset=utf-8",
+	"Cache-Control": "no-store",
+	"Referrer-Policy": "no-referrer",
+	"X-Content-Type-Options": "nosniff",
+	"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+};
+
 function sendStatus(response: ServerResponse, status: number): void {
 	response.writeHead(status, { "Content-Type": "text/plain" }).end();
 }
 
 /**
- * The service's two routes. `GET /healthz` answers without calling anything.
+ * The service's routes. `GET /healthz` answers without calling anything.
  * `POST /interactions` checks Discord's signature on the raw body before the
  * body is parsed, answers inside Discord's three-second limit, and only then
- * starts the slower work.
+ * starts the slower work. `GET /oauth/callback` exists only when the bot
+ * signs in to Ryzome, and answers with one of a few fixed pages.
  */
 export function createBotServer(settings: BotServerSettings): BotServer {
-	const { verifySignature, route, logger } = settings;
+	const { verifySignature, route, logger, callback } = settings;
 	const working = new Set<Promise<void>>();
+
+	/** Counted as work under way, so a shutdown lets a sign-in finish. */
+	const answerCallback = (
+		handle: CallbackHandler,
+		request: IncomingMessage,
+		response: ServerResponse,
+	) => {
+		const work = handle(queryOf(request))
+			.then((page) => {
+				response.writeHead(page.status, CALLBACK_HEADERS).end(page.html);
+			})
+			.catch((cause: unknown) => {
+				logger.error("request_failed", describeFailure(cause));
+
+				if (!response.headersSent) sendStatus(response, 500);
+			})
+			.finally(() => {
+				working.delete(work);
+			});
+
+		working.add(work);
+	};
 
 	const startFollowUp = (followUp: () => Promise<void>) => {
 		const work = followUp()
@@ -140,6 +196,16 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 
 		if (request.method === "GET" && pathname === "/healthz") {
 			response.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+
+			return;
+		}
+
+		if (
+			callback &&
+			request.method === "GET" &&
+			pathname === OAUTH_CALLBACK_PATH
+		) {
+			answerCallback(callback, request, response);
 
 			return;
 		}

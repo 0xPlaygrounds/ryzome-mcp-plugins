@@ -38,6 +38,20 @@ const subcommandSchema = z.object({
 		.optional(),
 });
 
+/**
+ * The member who ran the command. `permissions` is the member's total in the
+ * channel, as a decimal string of bit flags. Discord puts it in the signed
+ * payload.
+ */
+const memberSchema = z.object({
+	roles: z.array(snowflake),
+	permissions: z
+		.string()
+		.regex(/^\d{1,30}$/)
+		.optional(),
+	user: z.object({ id: snowflake }).optional(),
+});
+
 const optionSchema = z.discriminatedUnion("type", [
 	textOptionSchema,
 	attachmentOptionSchema,
@@ -46,14 +60,15 @@ const optionSchema = z.discriminatedUnion("type", [
 
 /**
  * The parts of a command interaction the bot reads. Everything else Discord
- * sends (the member's name, avatar, locale and so on) is dropped here.
+ * sends (the member's name, avatar, locale and so on) is dropped here. The
+ * member's ID is read only by `/ryzome connect`, which records who connected.
  */
 const commandInteractionSchema = z.object({
 	id: snowflake,
 	token: z.string().min(1),
 	guild_id: snowflake.optional(),
 	channel_id: snowflake.optional(),
-	member: z.object({ roles: z.array(snowflake) }).optional(),
+	member: memberSchema.optional(),
 	data: z.object({
 		name: z.string(),
 		options: z.array(optionSchema).optional(),

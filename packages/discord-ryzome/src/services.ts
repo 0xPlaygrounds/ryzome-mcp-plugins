@@ -1,3 +1,4 @@
+import type { RyzomeConnection } from "./connection.js";
 import type { DiscordApi } from "./discord-api.js";
 import type { CommandInteraction } from "./interaction.js";
 import { describeFailure, type Logger } from "./log.js";
@@ -15,6 +16,8 @@ export interface BotServices {
 	store: StoryStore;
 	downloadFile: FileDownloader;
 	logger: Logger;
+	/** The server's sign-in to Ryzome. Absent when the bot uses an API key. */
+	connection?: RyzomeConnection;
 }
 
 /**

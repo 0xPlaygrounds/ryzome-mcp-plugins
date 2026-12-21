@@ -1,10 +1,12 @@
 import { RyzomeApiError } from "@ryzome-ai/ryzome-core";
+import type { MissingSetting } from "./config.js";
 import { DiscordApiError } from "./discord-api.js";
 
 /**
  * Everything a log line may carry. The set is closed on purpose: there is no
  * field for a slug, a link, a file name, a user ID, a token or an error
- * message, so none of them can reach the logs by accident.
+ * message, so none of them can reach the logs by accident. `missing` holds
+ * the names of unset variables and never a value.
  */
 export interface LogFields {
 	command?: string;
@@ -20,6 +22,7 @@ export interface LogFields {
 	interactionId?: string;
 	guildId?: string;
 	threadId?: string;
+	missing?: readonly MissingSetting[];
 }
 
 export interface Logger {

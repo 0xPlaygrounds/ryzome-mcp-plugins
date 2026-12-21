@@ -1,14 +1,7 @@
 #!/usr/bin/env node
-import { RyzomeClient } from "@ryzome-ai/ryzome-core";
+import { startBot } from "./bot.js";
 import { ConfigError, loadConfig } from "./config.js";
-import { createDiscordApi } from "./discord-api.js";
 import { createLogger, describeFailure } from "./log.js";
-import { createInteractionRouter } from "./router.js";
-import { createFileDownloader } from "./save-file.js";
-import { createBotServer } from "./server.js";
-import { createSignatureVerifier } from "./signature.js";
-import { createStoryLibrary } from "./story-library.js";
-import { openStoryStore } from "./story-store.js";
 
 /** How long a shutdown waits for saves that are already under way. */
 const SHUTDOWN_WAIT_MS = 25_000;
@@ -19,60 +12,16 @@ const logger = createLogger();
 let step = "config";
 
 async function main(): Promise<void> {
-	const config = loadConfig(process.env);
-
-	step = "open-store";
-
-	const store = openStoryStore(config.databasePath);
-
-	const discord = createDiscordApi({
-		applicationId: config.applicationId,
-		botToken: config.botToken,
-		guildId: config.guildId,
-		storyForumChannelId: config.storyForumChannelId,
-	});
-
-	// Only this key is used. It is passed in API-key mode explicitly, so no
-	// other credential variable in the environment can take its place.
-	const ryzome = new RyzomeClient({
-		apiKey: config.ryzomeApiKey,
-		authMode: "apiKey",
-		apiUrl: config.ryzomeApiUrl,
-		appUrl: config.ryzomeAppUrl,
-	});
-
-	const server = createBotServer({
-		verifySignature: createSignatureVerifier(config.publicKey),
-		route: createInteractionRouter({
-			guildId: config.guildId,
-			editorsRoleId: config.editorsRoleId,
-			discord,
-			library: createStoryLibrary(ryzome, config.ryzomeAppUrl),
-			store,
-			downloadFile: createFileDownloader(),
-			logger,
-		}),
+	const bot = await startBot(loadConfig(process.env), {
 		logger,
+		onStep: (name) => {
+			step = name;
+		},
 	});
-
-	// A wrong token fails here, before the service reports healthy, so it
-	// shows up as a failed deploy and not as silent commands.
-	step = "register-commands";
-	await discord.registerGuildCommands();
-	logger.info("commands_registered");
-
-	step = "listen";
-
-	const port = await server.listen(config.port);
-
-	logger.info("listening", { port });
 
 	const shutDown = () => {
 		logger.info("shutting_down");
-		server
-			.close(SHUTDOWN_WAIT_MS)
-			.then(() => store.close())
-			.finally(() => process.exit(0));
+		bot.stop(SHUTDOWN_WAIT_MS).finally(() => process.exit(0));
 	};
 
 	process.once("SIGTERM", shutDown);

@@ -67,3 +67,37 @@ export const guildCommands = [
 		],
 	},
 ] as const;
+
+/**
+ * `/ryzome`, registered only when the bot signs in to Ryzome. Connect and
+ * disconnect are for members who may manage the server, and the bot checks
+ * that itself on every use.
+ */
+const ryzomeCommand = {
+	type: 1,
+	name: "ryzome",
+	description: "This server's connection to Ryzome",
+	options: [
+		{
+			type: CommandOptionType.Subcommand,
+			name: "connect",
+			description:
+				"Sign in to the Ryzome account that holds this server's stories",
+		},
+		{
+			type: CommandOptionType.Subcommand,
+			name: "disconnect",
+			description:
+				"End the sign-in and remove this server's records from the bot",
+		},
+		{
+			type: CommandOptionType.Subcommand,
+			name: "status",
+			description: "Show whether Ryzome is connected",
+		},
+	],
+} as const;
+
+export const signInGuildCommands = [...guildCommands, ryzomeCommand] as const;
+
+export type GuildCommands = typeof guildCommands | typeof signInGuildCommands;

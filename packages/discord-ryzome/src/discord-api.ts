@@ -1,6 +1,6 @@
 import { setTimeout as sleepFor } from "node:timers/promises";
 import { z } from "zod";
-import { guildCommands } from "./commands.js";
+import { type GuildCommands, guildCommands } from "./commands.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -15,11 +15,18 @@ const NO_MENTIONS = { parse: [] };
 
 const REGISTRATION_ATTEMPTS = 3;
 
+/** The most servers Discord lists in one answer. */
+const GUILD_PAGE_SIZE = 200;
+
+/** A private bot is in a handful of servers. A list this long is not believed. */
+const MAX_GUILD_PAGES = 25;
+
 export type DiscordOperation =
 	| "registerCommands"
 	| "getStoryForum"
 	| "createStoryPost"
-	| "editReply";
+	| "editReply"
+	| "listGuilds";
 
 /** Carries the failing call and its status. Discord's response body is not kept. */
 export class DiscordApiError extends Error {
@@ -45,8 +52,10 @@ export interface StoryPost {
 }
 
 export interface DiscordApi {
-	/** Replaces the server's commands for this app with `/story` and `/save`. */
+	/** Replaces the server's commands for this app with the bot's own. */
 	registerGuildCommands(): Promise<void>;
+	/** The IDs of every server the bot is in. */
+	listGuildIds(): Promise<string[]>;
 	/** The ID of a forum tag the bot is allowed to apply, matched by name. */
 	findForumTagId(tagName: string): Promise<string | undefined>;
 	/** Opens a post in the story forum and returns the new post's ID. */
@@ -60,6 +69,8 @@ export interface DiscordApiSettings {
 	botToken: string;
 	guildId: string;
 	storyForumChannelId: string;
+	/** The commands to register. `/story` and `/save` when left out. */
+	commands?: GuildCommands;
 	fetch?: typeof fetch;
 	sleep?: (milliseconds: number) => Promise<void>;
 }
@@ -79,6 +90,10 @@ const forumChannelSchema = z.object({
 });
 
 const createdPostSchema = z.object({ id: z.string().regex(/^\d{17,20}$/) });
+
+const guildListSchema = z.array(
+	z.object({ id: z.string().regex(/^\d{17,20}$/) }),
+);
 
 interface DiscordRequest {
 	operation: DiscordOperation;
@@ -134,7 +149,7 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 			operation: "registerCommands",
 			method: "PUT",
 			path: `/applications/${settings.applicationId}/guilds/${settings.guildId}/commands`,
-			body: JSON.stringify(guildCommands),
+			body: JSON.stringify(settings.commands ?? guildCommands),
 			withBotToken: true,
 		});
 
@@ -163,6 +178,33 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 					await sleep(attempt * 1000);
 				}
 			}
+		},
+
+		async listGuildIds() {
+			const guildIds: string[] = [];
+			let path = `/users/@me/guilds?limit=${GUILD_PAGE_SIZE}`;
+
+			for (let page = 1; page <= MAX_GUILD_PAGES; page += 1) {
+				const response = await request({
+					operation: "listGuilds",
+					method: "GET",
+					path,
+					withBotToken: true,
+				});
+
+				const guilds = guildListSchema.parse(await response.json());
+
+				for (const guild of guilds) guildIds.push(guild.id);
+
+				const last = guilds.at(-1);
+
+				if (!last || guilds.length < GUILD_PAGE_SIZE) return guildIds;
+
+				path = `/users/@me/guilds?limit=${GUILD_PAGE_SIZE}&after=${last.id}`;
+			}
+
+			// An answer that cannot be read to its end is no answer at all.
+			throw new DiscordApiError("listGuilds", 0);
 		},
 
 		async findForumTagId(tagName) {

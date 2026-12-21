@@ -30,6 +30,12 @@ export interface SignedRequest {
 export type SignatureVerifier = (request: SignedRequest) => SignatureVerdict;
 
 /**
+ * The check used while the application's public key is not set. Nothing can
+ * be verified without the key, so nothing passes.
+ */
+export const refuseEverySignature: SignatureVerifier = () => "invalid";
+
+/**
  * Builds the check Discord requires on every interaction: an Ed25519 signature
  * over the timestamp followed by the raw body, made with the application's key.
  */

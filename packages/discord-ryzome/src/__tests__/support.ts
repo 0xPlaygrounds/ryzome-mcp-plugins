@@ -33,6 +33,8 @@ export const INTERACTION_ID = "200000000000000008";
 
 export const ATTACHMENT_ID = "200000000000000009";
 
+export const MEMBER_ID = "200000000000000011";
+
 export const BUNDLE_ID = "a".repeat(24);
 
 export const BUNDLE_URL = `https://ryzome.example/workspace?document=${BUNDLE_ID}`;
@@ -56,6 +58,9 @@ export function testServices() {
 			.fn<DiscordApi["createStoryPost"]>()
 			.mockResolvedValue(NEW_THREAD_ID),
 		editReply: vi.fn<DiscordApi["editReply"]>().mockResolvedValue(),
+		listGuildIds: vi
+			.fn<DiscordApi["listGuildIds"]>()
+			.mockResolvedValue([GUILD_ID]),
 	};
 
 	const library = {
@@ -93,6 +98,8 @@ export interface PayloadOverrides {
 	guildId?: string | null;
 	channelId?: string;
 	roles?: string[];
+	/** The member's permission bits, as Discord sends them. None when left out. */
+	permissions?: string;
 }
 
 /** A command interaction as Discord sends it, decoded the way the server decodes it. */
@@ -113,7 +120,8 @@ export function receivedCommand(
 		channel_id: overrides.channelId ?? STORY_THREAD_ID,
 		member: {
 			roles: overrides.roles ?? [EDITORS_ROLE_ID],
-			user: { id: "200000000000000011", username: "made-up-editor" },
+			permissions: overrides.permissions ?? "0",
+			user: { id: MEMBER_ID, username: "made-up-editor" },
 		},
 		data: { id: "200000000000000012", type: 1, ...data },
 	};

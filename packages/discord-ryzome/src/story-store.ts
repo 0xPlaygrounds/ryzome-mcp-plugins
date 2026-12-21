@@ -17,14 +17,19 @@ export interface StoryStore {
 	 * server can never resolve another server's story.
 	 */
 	findBundleId(guildId: string, threadId: string): string | undefined;
+	/** The bundle of the server's most recent story, if it has any. */
+	newestBundleId(guildId: string): string | undefined;
+	/** Deletes every story record of one server. The bundles in Ryzome stay. */
+	forgetGuild(guildId: string): void;
 	close(): void;
 }
 
 const storyRowSchema = z.object({ bundle_id: z.string() }).optional();
 
 /**
- * Opens the bot's only stored state: one row per story. It holds no tokens,
- * no user IDs and no text.
+ * Opens the story records: one row per story. They hold no tokens, no user IDs
+ * and no text. The sign-in records live in the same file, in tables of their
+ * own (see `grant-store.ts`).
  */
 export function openStoryStore(path: string): StoryStore {
 	mkdirSync(dirname(path), { recursive: true });
@@ -50,6 +55,14 @@ export function openStoryStore(path: string): StoryStore {
 		"SELECT bundle_id FROM stories WHERE guild_id = ? AND thread_id = ?",
 	);
 
+	const selectNewest = database.prepare(
+		"SELECT bundle_id FROM stories WHERE guild_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+	);
+
+	const removeGuild = database.prepare(
+		"DELETE FROM stories WHERE guild_id = ?",
+	);
+
 	return {
 		link(record) {
 			insert.run(
@@ -65,6 +78,17 @@ export function openStoryStore(path: string): StoryStore {
 
 			return storyRowSchema.parse(row === undefined ? undefined : { ...row })
 				?.bundle_id;
+		},
+
+		newestBundleId(guildId) {
+			const row = selectNewest.get(guildId);
+
+			return storyRowSchema.parse(row === undefined ? undefined : { ...row })
+				?.bundle_id;
+		},
+
+		forgetGuild(guildId) {
+			removeGuild.run(guildId);
 		},
 
 		close() {
