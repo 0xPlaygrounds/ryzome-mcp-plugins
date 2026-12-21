@@ -157,26 +157,40 @@ describe("createBotServer", () => {
 		expect(router).not.toHaveBeenCalled();
 	});
 
-	it("sends the reply first and then runs the slower work", async () => {
-		const order: string[] = [];
+	it("replies while the slower work is still running, and waits for that work before it stops", async () => {
+		let finishWork = () => {};
+
+		let workDone = false;
+
+		const workCanFinish = new Promise<void>((resolve) => {
+			finishWork = resolve;
+		});
 
 		const { url } = await startServer(() =>
 			workPrivately(async () => {
-				order.push("follow-up");
+				await workCanFinish;
+				workDone = true;
 			}),
 		);
 
+		// The work cannot finish yet, so a server that did the work before it
+		// replied would never answer this request.
 		const response = await fetch(`${url}/interactions`, {
 			method: "POST",
 			headers: signedHeaders(COMMAND_BODY),
 			body: COMMAND_BODY,
+			signal: AbortSignal.timeout(2000),
 		});
 
-		order.push(`reply ${(await response.json()).type}`);
-		await running?.close(1000);
-		running = undefined;
+		expect((await response.json()).type).toBe(5);
+		expect(workDone).toBe(false);
 
-		expect(order).toContain("reply 5");
-		expect(order).toContain("follow-up");
+		const stopped = running?.close(1000);
+
+		running = undefined;
+		setTimeout(finishWork, 50);
+		await stopped;
+
+		expect(workDone).toBe(true);
 	});
 });
