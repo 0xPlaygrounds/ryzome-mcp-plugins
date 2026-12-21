@@ -59,8 +59,9 @@ function websiteTitle(url: URL): string {
  * be sent to their own machine or network.
  */
 function isPublicHostName(hostname: string): boolean {
-	// IPv6 hosts keep their brackets, and a fully qualified name may end in a dot.
-	const host = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+	// A fully qualified name may end in a dot. An IPv6 address is written
+	// without dots, so the second check is the one that refuses it.
+	const host = hostname.replace(/\.$/, "");
 
 	return isIP(host) === 0 && host.includes(".");
 }

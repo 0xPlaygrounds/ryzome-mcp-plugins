@@ -101,6 +101,8 @@ function holdConnection(port: number): Promise<void> {
 }
 
 afterEach(async () => {
+	vi.useRealTimers();
+
 	for (const socket of sockets.splice(0)) socket.destroy();
 
 	await running?.close(1000);
@@ -259,6 +261,31 @@ describe("createBotServer", () => {
 
 			expect(response.status, `ping ${attempt}`).toBe(200);
 		}
+	});
+
+	it("still knows a request ten minutes on, while its signature can still pass", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+
+		const { router, url } = await startServer(() => privateMessage("done"));
+
+		// Signed five minutes ahead of the bot's clock, the furthest the check
+		// allows. The same signature then passes for almost ten minutes.
+		const signedAt = Math.floor(Date.now() / 1000) + 300;
+		const headers = signedHeaders(COMMAND_BODY, String(signedAt));
+
+		const send = () =>
+			fetch(`${url}/interactions`, {
+				method: "POST",
+				headers,
+				body: COMMAND_BODY,
+			});
+
+		expect((await send()).status).toBe(200);
+
+		vi.setSystemTime(Date.now() + 599_000);
+
+		expect((await send()).status).toBe(409);
+		expect(router).toHaveBeenCalledOnce();
 	});
 
 	it("closes a connection that arrives once the connection limit is reached", async () => {

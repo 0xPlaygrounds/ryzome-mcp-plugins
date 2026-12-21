@@ -93,8 +93,15 @@ describe("createUsageLimits", () => {
 	it("counts each command apart, and does not count a refused use", () => {
 		const { limits } = limitsOnClock();
 
+		// A member at the limit for /save has used none of their /story new.
+		for (let use = 0; use < 20; use += 1) {
+			limits.takeUse("save", GUILD_ID, MEMBER_ID);
+		}
+
 		for (let use = 0; use < 5; use += 1) {
-			limits.takeUse("story new", GUILD_ID, MEMBER_ID);
+			expect(limits.takeUse("story new", GUILD_ID, MEMBER_ID).allowed).toBe(
+				true,
+			);
 		}
 
 		// Refused at the member's limit 30 times: none of these may fill the
@@ -108,7 +115,6 @@ describe("createUsageLimits", () => {
 		expect(limits.takeUse("story new", GUILD_ID, memberNumber(1)).allowed).toBe(
 			true,
 		);
-		expect(limits.takeUse("save", GUILD_ID, MEMBER_ID).allowed).toBe(true);
 	});
 
 	it("gives out three places for file saves, and a fourth only when one is given back", () => {

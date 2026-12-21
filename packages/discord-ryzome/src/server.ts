@@ -162,8 +162,9 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 			return;
 		}
 
-		// Discord sends an interaction once. The same ID a second time is a
-		// captured request sent again while its signature is still accepted.
+		// Discord's docs describe no second delivery of an interaction. The
+		// same ID again is taken to be a captured request, sent again while its
+		// signature is still accepted.
 		if (
 			received.kind === "command" &&
 			!interactions.firstSight(received.interaction.id)
