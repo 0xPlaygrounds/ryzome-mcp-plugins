@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from "vitest";
+import { createDiscordApi, DiscordApiError } from "../discord-api.js";
+
+const settings = {
+	applicationId: "400000000000000001",
+	botToken: "made-up-bot-token",
+	guildId: "400000000000000002",
+	storyForumChannelId: "400000000000000003",
+};
+
+function discordWith(...responses: Response[]) {
+	const send = vi.fn<typeof fetch>();
+
+	for (const response of responses) send.mockResolvedValueOnce(response);
+
+	const sleep = vi.fn(async () => {});
+	const api = createDiscordApi({ ...settings, fetch: send, sleep });
+	const sent = (index: number) => {
+		const [url, init] = send.mock.calls[index] ?? [];
+
+		return {
+			url: String(url),
+			method: init?.method,
+			headers: new Headers(init?.headers),
+			body: init?.body ? JSON.parse(String(init.body)) : undefined,
+		};
+	};
+
+	return { api, send, sleep, sent };
+}
+
+async function failureOf(call: Promise<unknown>): Promise<DiscordApiError> {
+	try {
+		await call;
+	} catch (cause) {
+		if (cause instanceof DiscordApiError) return cause;
+	}
+
+	throw new Error("Expected a DiscordApiError");
+}
+
+describe("createDiscordApi", () => {
+	it("opens a story post that cannot mention anyone", async () => {
+		const { api, sent } = discordWith(
+			Response.json({ id: "400000000000000004" }),
+		);
+		const threadId = await api.createStoryPost({
+			name: "@everyone budget",
+			content: "Story bundle: https://ryzome.example/x",
+			tagId: "tag-pitched",
+		});
+		const request = sent(0);
+
+		expect(threadId).toBe("400000000000000004");
+		expect(request.url).toBe(
+			"https://discord.com/api/v10/channels/400000000000000003/threads",
+		);
+		expect(request.headers.get("Authorization")).toBe("Bot made-up-bot-token");
+		expect(request.body).toMatchObject({
+			name: "@everyone budget",
+			applied_tags: ["tag-pitched"],
+			message: { allowed_mentions: { parse: [] }, flags: 4 },
+		});
+	});
+
+	it("picks a forum tag by name and skips one only moderators may apply", async () => {
+		const forum = {
+			available_tags: [
+				{ id: "tag-moderated", name: "Pitched", moderated: true },
+				{ id: "tag-open", name: "pitched", moderated: false },
+				{ id: "tag-other", name: "Copy", moderated: false },
+			],
+		};
+		const { api } = discordWith(Response.json(forum), Response.json({}));
+
+		expect(await api.findForumTagId("Pitched")).toBe("tag-open");
+		expect(await api.findForumTagId("Pitched")).toBeUndefined();
+	});
+
+	it("edits a reply with the interaction token alone, and tries once more when it is too early", async () => {
+		const { api, sent, sleep } = discordWith(
+			Response.json({ code: 10015 }, { status: 404 }),
+			Response.json({}),
+		);
+
+		await api.editReply("made-up-interaction-token", "Saved");
+
+		expect(sleep).toHaveBeenCalledOnce();
+		expect(sent(1).url).toBe(
+			"https://discord.com/api/v10/webhooks/400000000000000001/made-up-interaction-token/messages/@original",
+		);
+		expect(sent(1).headers.has("Authorization")).toBe(false);
+		expect(sent(1).body).toEqual({
+			content: "Saved",
+			allowed_mentions: { parse: [] },
+		});
+	});
+
+	it("registers the two commands for the one server, retrying a server error", async () => {
+		const { api, send, sent } = discordWith(
+			new Response("unavailable", { status: 503 }),
+			Response.json([]),
+		);
+
+		await api.registerGuildCommands();
+
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(sent(1).method).toBe("PUT");
+		expect(sent(1).url).toBe(
+			"https://discord.com/api/v10/applications/400000000000000001/guilds/400000000000000002/commands",
+		);
+		expect(
+			sent(1).body.map((command: { name: string }) => command.name),
+		).toEqual(["story", "save"]);
+	});
+
+	it("does not retry a refused token, and keeps Discord's reply text out of the error", async () => {
+		const { api, send } = discordWith(
+			Response.json(
+				{ code: 0, message: "made-up reply text" },
+				{ status: 401 },
+			),
+		);
+		const failure = await failureOf(api.registerGuildCommands());
+
+		expect(send).toHaveBeenCalledOnce();
+		expect(failure).toMatchObject({
+			operation: "registerCommands",
+			status: 401,
+			code: 0,
+		});
+		expect(failure.message).not.toContain("made-up reply text");
+	});
+});
