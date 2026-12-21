@@ -60,51 +60,46 @@ export interface UsageLimits {
 
 /**
  * Keeps the counts in memory only. A restart clears them, and nothing here is
- * written to the store or the logs: the member's Discord ID is used as a key
- * and dropped once that member's uses have left every window.
+ * written to the store or the logs. The member's Discord ID is the key of that
+ * member's count, and the count is dropped at the first command handled after
+ * the member's uses have left the window.
  */
 export function createUsageLimits(now: () => number = Date.now): UsageLimits {
-	/** The times of the counted uses, oldest first, by member or server. */
-	const usesByKey = new Map<string, number[]>();
+	/** The times of the counted uses, oldest first, by member or by server. */
+	const counts = new Map<string, { limit: UsageLimit; times: number[] }>();
 	let fileSaves = 0;
-	let nextSweepAt = now() + HOUR_MS;
 
-	const usesWithin = (key: string, limit: UsageLimit, time: number) =>
-		(usesByKey.get(key) ?? []).filter((at) => at > time - limit.windowMs);
+	const forgetOldUses = (time: number) => {
+		for (const [key, { limit, times }] of counts) {
+			const kept = times.filter((at) => at > time - limit.windowMs);
 
-	const forgetIdleKeys = (time: number) => {
-		for (const [key, uses] of usesByKey) {
-			const latest = uses.at(-1);
-
-			if (latest === undefined || latest <= time - DAY_MS) {
-				usesByKey.delete(key);
-			}
+			if (kept.length === 0) counts.delete(key);
+			else counts.set(key, { limit, times: kept });
 		}
-
-		nextSweepAt = time + HOUR_MS;
 	};
 
 	return {
 		takeUse(command, guildId, memberId) {
 			const time = now();
 
-			if (time >= nextSweepAt) forgetIdleKeys(time);
+			forgetOldUses(time);
 
 			const limits = USAGE_LIMITS[command];
-			const memberKey = `${command}|${guildId}|${memberId}`;
-			const serverKey = `${command}|${guildId}`;
-			const memberUses = usesWithin(memberKey, limits.member, time);
-			const serverUses = usesWithin(serverKey, limits.server, time);
 
 			const counted = [
-				{ scope: "member", uses: memberUses, limit: limits.member },
-				{ scope: "server", uses: serverUses, limit: limits.server },
+				{
+					scope: "member",
+					key: `${command}|${guildId}|${memberId}`,
+					limit: limits.member,
+				},
+				{ scope: "server", key: `${command}|${guildId}`, limit: limits.server },
 			] as const;
 
-			for (const { scope, uses, limit } of counted) {
-				const [oldest] = uses;
+			for (const { scope, key, limit } of counted) {
+				const times = counts.get(key)?.times ?? [];
+				const [oldest] = times;
 
-				if (oldest !== undefined && uses.length >= limit.uses) {
+				if (oldest !== undefined && times.length >= limit.uses) {
 					return {
 						allowed: false,
 						scope,
@@ -114,8 +109,11 @@ export function createUsageLimits(now: () => number = Date.now): UsageLimits {
 				}
 			}
 
-			usesByKey.set(memberKey, [...memberUses, time]);
-			usesByKey.set(serverKey, [...serverUses, time]);
+			for (const { key, limit } of counted) {
+				const times = counts.get(key)?.times ?? [];
+
+				counts.set(key, { limit, times: [...times, time] });
+			}
 
 			return { allowed: true };
 		},
