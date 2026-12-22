@@ -5,7 +5,10 @@ import { loadConfig, type Startup } from "../config.js";
 import { KEEP_ALIVE_AFTER_MS } from "../connection.js";
 import { DiscordApiError, ForeignTokenError } from "../discord-api.js";
 import { createLogger } from "../log.js";
-import { REMOVAL_CHECK_INTERVAL_MS } from "../removal-check.js";
+import {
+	DELETE_AFTER_MISSING_MS,
+	REMOVAL_CHECK_INTERVAL_MS,
+} from "../removal-check.js";
 import {
 	CLIENT_ID,
 	discordSigner,
@@ -403,6 +406,34 @@ describe("startBot after the bot was removed from its server", () => {
 			]);
 		},
 	);
+
+	it("stays up with only the note of an absence on record, so the hourly check deletes it once 24 hours have passed", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+		const { env, install, answer, guildListsAsked } = await establishedInstall({
+			signIn: false,
+			story: false,
+		});
+
+		// The server went missing a day ago. Its sign-in was cancelled then, and
+		// it never had a story: the note is all that is left of it.
+		install.absences.markMissing(
+			GUILD_ID,
+			Date.now() - DELETE_AFTER_MISSING_MS,
+		);
+
+		const bot = await start(env, answer);
+
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+
+		expect((await fetch(`${bot.url}/healthz`)).status).toBe(200);
+		expect(install.absences.missingSince(GUILD_ID)).toBeDefined();
+
+		await vi.advanceTimersByTimeAsync(REMOVAL_CHECK_INTERVAL_MS);
+		await vi.waitFor(() =>
+			expect(install.absences.missingSince(GUILD_ID)).toBeUndefined(),
+		);
+	});
 
 	it.each([429, 500])(
 		"still refuses to start when Discord answers the registration with %i, whatever is stored",
