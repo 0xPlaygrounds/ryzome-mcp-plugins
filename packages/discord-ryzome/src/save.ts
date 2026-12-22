@@ -37,73 +37,107 @@ function refusalMessage(refusal: FileRefusal, bundleUrl: string): string {
 			return "That file's contents don't match its type, so I didn't save it.";
 		case "download-failed":
 			return "I couldn't fetch that file from Discord. Try again.";
+		case "busy":
+			return "I'm saving other files right now. Try again in a minute.";
 	}
 }
 
-async function saveLink(
+/** What a save that worked reports: the reply, and for a file its size. */
+interface Saved {
+	reply: string;
+	bytes?: number;
+}
+
+/**
+ * Runs the work of one save and reports how it went, with one log line and
+ * one private reply: saved, refused or failed.
+ */
+async function runSave(
+	kind: "link" | "file",
 	interaction: CommandInteraction,
 	target: SaveTarget,
-	link: SavableLink,
 	services: BotServices,
+	work: () => Promise<Saved>,
 ): Promise<void> {
 	const started = Date.now();
 
 	const logged = {
-		command: "save link",
+		command: `save ${kind}`,
 		guildId: target.guildId,
 		threadId: target.threadId,
 	};
 
+	let reply: string;
+
 	try {
-		await services.library.addLink(target.bundleId, link);
+		const saved = await work();
 
 		services.logger.info("save", {
 			...logged,
 			outcome: "saved",
+			bytes: saved.bytes,
 			durationMs: Date.now() - started,
 		});
 
-		// The bot never opens a link, so it cannot use the page's own title.
-		const titledWith =
-			link.kind === "youtube"
-				? '"YouTube video" and the video\'s ID'
-				: "the link's site and path";
-
-		await finishPrivately(
-			services,
-			interaction,
-			`Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nIts title there is ${titledWith}.`,
-		);
+		reply = saved.reply;
 	} catch (cause) {
-		services.logger.error("save", {
-			...logged,
-			outcome: "failed",
-			...describeFailure(cause),
-			durationMs: Date.now() - started,
-		});
+		if (cause instanceof FileRefusedError) {
+			services.logger.info("save", {
+				...logged,
+				outcome: "refused",
+				stage: cause.refusal,
+			});
 
-		await finishPrivately(
-			services,
-			interaction,
-			`Ryzome didn't save that link${errorNote(cause)}. Try again.`,
-		);
+			reply = refusalMessage(
+				cause.refusal,
+				services.library.bundleUrl(target.bundleId),
+			);
+		} else {
+			services.logger.error("save", {
+				...logged,
+				outcome: "failed",
+				...describeFailure(cause),
+				durationMs: Date.now() - started,
+			});
+
+			reply = `Ryzome didn't save that ${kind}${errorNote(cause)}. Try again.`;
+		}
 	}
+
+	await finishPrivately(services, interaction, reply);
 }
 
+async function saveLink(
+	target: SaveTarget,
+	link: SavableLink,
+	services: BotServices,
+): Promise<Saved> {
+	await services.library.addLink(target.bundleId, link);
+
+	// The bot never opens a link, so it cannot use the page's own title.
+	const titledWith =
+		link.kind === "youtube"
+			? '"YouTube video" and the video\'s ID'
+			: "the link's site and path";
+
+	return {
+		reply: `Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nIts title there is ${titledWith}.`,
+	};
+}
+
+/**
+ * Saves one file, unless as many saves as the service allows are already
+ * under way. The place is claimed here, inside the work itself, and not when
+ * the command arrives: work that never starts can then never keep a place.
+ */
 async function saveFile(
-	interaction: CommandInteraction,
 	target: SaveTarget,
 	file: AcceptedFile,
 	services: BotServices,
-): Promise<void> {
-	const started = Date.now();
-	const bundleUrl = services.library.bundleUrl(target.bundleId);
+): Promise<Saved> {
+	const finished = services.limits.startFileSave();
 
-	const logged = {
-		command: "save file",
-		guildId: target.guildId,
-		threadId: target.threadId,
-	};
+	if (!finished) throw new FileRefusedError("busy");
 
 	try {
 		const bytes = await services.downloadFile(file.url);
@@ -118,83 +152,10 @@ async function saveFile(
 			fileType: file.fileType,
 		});
 
-		services.logger.info("save", {
-			...logged,
-			outcome: "saved",
+		return {
+			reply: `Saved the file to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nRyzome now holds its own copy. Deleting the file in Discord doesn't remove that copy. The holder of the Ryzome account removes it in Ryzome.`,
 			bytes: bytes.byteLength,
-			durationMs: Date.now() - started,
-		});
-
-		await finishPrivately(
-			services,
-			interaction,
-			`Saved the file to this story's bundle: ${bundleUrl}\nRyzome now holds its own copy. Deleting the file in Discord doesn't remove that copy. The holder of the Ryzome account removes it in Ryzome.`,
-		);
-	} catch (cause) {
-		if (cause instanceof FileRefusedError) {
-			services.logger.info("save", {
-				...logged,
-				outcome: "refused",
-				stage: cause.refusal,
-			});
-
-			await finishPrivately(
-				services,
-				interaction,
-				refusalMessage(cause.refusal, bundleUrl),
-			);
-
-			return;
-		}
-
-		services.logger.error("save", {
-			...logged,
-			outcome: "failed",
-			...describeFailure(cause),
-			durationMs: Date.now() - started,
-		});
-
-		await finishPrivately(
-			services,
-			interaction,
-			`Ryzome didn't save that file${errorNote(cause)}. Try again.`,
-		);
-	}
-}
-
-/**
- * Runs one file save, unless as many as the service allows are already under
- * way. The place is claimed here, inside the work itself, and not when the
- * command arrives: work that never starts can then never keep a place.
- */
-async function saveFileInTurn(
-	interaction: CommandInteraction,
-	target: SaveTarget,
-	file: AcceptedFile,
-	services: BotServices,
-): Promise<void> {
-	const finished = services.limits.startFileSave();
-
-	if (!finished) {
-		services.logger.info("save", {
-			command: "save file",
-			outcome: "refused",
-			stage: "busy",
-			guildId: target.guildId,
-			threadId: target.threadId,
-		});
-
-		await finishPrivately(
-			services,
-			interaction,
-			"I'm saving other files right now. Try again in a minute.",
-		);
-
-		return;
-	}
-
-	try {
-		await saveFile(interaction, target, file, services);
+		};
 	} finally {
 		finished();
 	}
@@ -240,7 +201,11 @@ export function handleSave(
 			);
 		}
 
-		return workPrivately(() => saveLink(interaction, target, link, services));
+		return workPrivately(() =>
+			runSave("link", interaction, target, services, () =>
+				saveLink(target, link, services),
+			),
+		);
 	}
 
 	if (fileKey === undefined) {
@@ -270,6 +235,8 @@ export function handleSave(
 	}
 
 	return workPrivately(() =>
-		saveFileInTurn(interaction, target, check.file, services),
+		runSave("file", interaction, target, services, () =>
+			saveFile(target, check.file, services),
+		),
 	);
 }

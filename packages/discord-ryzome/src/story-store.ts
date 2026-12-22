@@ -1,6 +1,4 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 /** The link between one story post in Discord and its Ryzome bundle. */
@@ -21,23 +19,16 @@ export interface StoryStore {
 	newestBundleId(guildId: string): string | undefined;
 	/** Deletes every story record of one server. The bundles in Ryzome stay. */
 	forgetGuild(guildId: string): void;
-	close(): void;
 }
 
 const storyRowSchema = z.object({ bundle_id: z.string() }).optional();
 
 /**
- * Opens the story records: one row per story. They hold no tokens, no user IDs
- * and no text. The sign-in records live in the same file, in tables of their
- * own (see `grant-store.ts`).
+ * The `stories` table: one row per story. It holds no tokens, no user IDs and
+ * no text.
  */
-export function openStoryStore(path: string): StoryStore {
-	mkdirSync(dirname(path), { recursive: true });
-
-	const database = new DatabaseSync(path);
-
+export function createStoryStore(database: DatabaseSync): StoryStore {
 	database.exec(`
-		PRAGMA busy_timeout = 1000;
 		CREATE TABLE IF NOT EXISTS stories (
 			guild_id TEXT NOT NULL,
 			thread_id TEXT NOT NULL,
@@ -89,10 +80,6 @@ export function openStoryStore(path: string): StoryStore {
 
 		forgetGuild(guildId) {
 			removeGuild.run(guildId);
-		},
-
-		close() {
-			database.close();
 		},
 	};
 }

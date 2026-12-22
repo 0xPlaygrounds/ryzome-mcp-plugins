@@ -164,38 +164,39 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 	const working = new Set<Promise<void>>();
 	const interactions = createReplayGuard(REMEMBER_INTERACTION_MS);
 
-	/** Counted as work under way, so a shutdown lets a sign-in finish. */
+	/** Counts work as under way until it ends, so a shutdown waits for it. */
+	const track = (work: Promise<void>) => {
+		const tracked = work.finally(() => {
+			working.delete(tracked);
+		});
+
+		working.add(tracked);
+	};
+
 	const answerCallback = (
 		handle: CallbackHandler,
 		request: IncomingMessage,
 		response: ServerResponse,
 	) => {
-		const work = handle(queryOf(request))
-			.then((page) => {
-				response.writeHead(page.status, CALLBACK_HEADERS).end(page.html);
-			})
-			.catch((cause: unknown) => {
-				logger.error("request_failed", describeFailure(cause));
+		track(
+			handle(queryOf(request))
+				.then((page) => {
+					response.writeHead(page.status, CALLBACK_HEADERS).end(page.html);
+				})
+				.catch((cause: unknown) => {
+					logger.error("request_failed", describeFailure(cause));
 
-				if (!response.headersSent) sendStatus(response, 500);
-			})
-			.finally(() => {
-				working.delete(work);
-			});
-
-		working.add(work);
+					if (!response.headersSent) sendStatus(response, 500);
+				}),
+		);
 	};
 
 	const startFollowUp = (followUp: () => Promise<void>) => {
-		const work = followUp()
-			.catch((cause: unknown) => {
+		track(
+			followUp().catch((cause: unknown) => {
 				logger.error("follow_up_failed", describeFailure(cause));
-			})
-			.finally(() => {
-				working.delete(work);
-			});
-
-		working.add(work);
+			}),
+		);
 	};
 
 	const handleInteraction = async (

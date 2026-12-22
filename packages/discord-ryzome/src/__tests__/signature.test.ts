@@ -1,29 +1,14 @@
-import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
 	createSignatureVerifier,
 	MAX_SIGNATURE_AGE_SECONDS,
 } from "../signature.js";
+import { discordSigner } from "./support.js";
 
 const NOW_SECONDS = 1_800_000_000;
 
-function discordKeyPair() {
-	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-
-	const publicKeyHex = Buffer.from(
-		publicKey.export({ format: "jwk" }).x ?? "",
-		"base64url",
-	).toString("hex");
-
-	return {
-		publicKeyHex,
-		signatureFor: (timestamp: string, body: string) =>
-			sign(null, Buffer.from(timestamp + body), privateKey).toString("hex"),
-	};
-}
-
 describe("createSignatureVerifier", () => {
-	const keys = discordKeyPair();
+	const keys = discordSigner();
 
 	const verifySignature = createSignatureVerifier(
 		keys.publicKeyHex,
@@ -56,7 +41,7 @@ describe("createSignatureVerifier", () => {
 	it("refuses a signature made with another key", () => {
 		expect(
 			verifySignature({
-				signature: discordKeyPair().signatureFor(timestamp, body),
+				signature: discordSigner().signatureFor(timestamp, body),
 				timestamp,
 				rawBody: Buffer.from(body),
 			}),

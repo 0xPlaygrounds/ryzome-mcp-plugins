@@ -1,7 +1,11 @@
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash } from "node:crypto";
 import { vi } from "vitest";
 import { createAbsenceStore } from "../absence-store.js";
-import { type AccountCheck, createRyzomeConnection } from "../connection.js";
+import {
+	type AccountCheck,
+	createRyzomeConnection,
+	type RyzomeConnection,
+} from "../connection.js";
 import { createGrantStore } from "../grant-store.js";
 import { createLogger } from "../log.js";
 import { openRecords } from "../records.js";
@@ -10,7 +14,7 @@ import {
 	REQUESTED_SCOPES,
 	SCOPES_WITH_ASK,
 } from "../ryzome-oauth.js";
-import { openStoryStore } from "../story-store.js";
+import { createStoryStore } from "../story-store.js";
 import { createTokenSeal } from "../token-seal.js";
 import { GUILD_ID, MEMBER_ID, temporaryStorePath } from "./support.js";
 
@@ -252,8 +256,8 @@ export function signInFixture(options: FixtureOptions = {}) {
 	const server = options.server ?? fakeSignInServer();
 	const logLines: string[] = [];
 	const clock = { now: START_TIME };
-	const stories = openStoryStore(path);
 	const records = openRecords(path);
+	const stories = createStoryStore(records);
 	const grants = createGrantStore(records);
 	const absences = createAbsenceStore(records);
 	const checkAccount = vi.fn<AccountCheck>().mockResolvedValue("same");
@@ -277,11 +281,10 @@ export function signInFixture(options: FixtureOptions = {}) {
 
 	/** Runs connect, approves in the browser, and lands on the callback. */
 	const signIn = async (guildId = GUILD_ID) => {
-		const link = connection.startSignIn(guildId, MEMBER_ID);
-
-		if (!link) throw new Error("Expected a sign-in link");
-
-		const approval = server.approve(link);
+		const { link, ...approval } = approvedSignIn(
+			{ connection, server },
+			guildId,
+		);
 
 		const outcome = await connection.completeSignIn(
 			new URLSearchParams({ ...approval, iss: ISSUER }),
@@ -315,7 +318,7 @@ export function quiet(): Promise<void> {
 
 /** Starts a sign-in and returns what the callback would receive, unsent. */
 export function approvedSignIn(
-	fixture: ReturnType<typeof signInFixture>,
+	fixture: { connection: RyzomeConnection; server: FakeSignInServer },
 	guildId = GUILD_ID,
 ) {
 	const link = fixture.connection.startSignIn(guildId, MEMBER_ID);
@@ -327,29 +330,4 @@ export function approvedSignIn(
 
 export function callbackQuery(fields: Record<string, string>): URLSearchParams {
 	return new URLSearchParams({ iss: ISSUER, ...fields });
-}
-
-/** A made-up Discord application key, and the headers Discord would sign a body with. */
-export function discordSigner() {
-	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-
-	const publicKeyHex = Buffer.from(
-		publicKey.export({ format: "jwk" }).x ?? "",
-		"base64url",
-	).toString("hex");
-
-	const headersFor = (body: string) => {
-		const timestamp = String(Math.floor(Date.now() / 1000));
-
-		return {
-			"X-Signature-Ed25519": sign(
-				null,
-				Buffer.from(timestamp + body),
-				privateKey,
-			).toString("hex"),
-			"X-Signature-Timestamp": timestamp,
-		};
-	};
-
-	return { publicKeyHex, headersFor };
 }

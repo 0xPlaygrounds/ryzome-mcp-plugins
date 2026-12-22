@@ -15,8 +15,7 @@ export const QUESTION_MAX_LENGTH = 1000;
 
 /**
  * The commands registered for the server. They carry no default permission
- * limit: the bot checks the Editors role itself on every use, because a
- * server's admins can re-assign who may run a command.
+ * limit: the bot checks the Editors role itself on every use.
  */
 export const guildCommands = [
 	{

@@ -1,15 +1,25 @@
 # @ryzome-ai/discord-ryzome
 
-A small Discord bot that files a newsroom's story material into Ryzome bundles. It adds two slash commands to one Discord server:
+A small Discord bot that files a team's working material into Ryzome bundles: one forum post per topic in Discord, and one bundle per topic in Ryzome. It was built for newsrooms, where a topic is a story. It works the same for any team that keeps one forum post per topic and files links and documents to it. It adds two slash commands to one Discord server:
 
 - `/story new slug [section]` opens a post in the server's story forum and creates a Ryzome bundle for that story.
 - `/save link` or `/save file`, used inside a story post, adds one web link or one uploaded file to that story's bundle.
 
-The bot reaches Ryzome in one of two ways. With an API key it acts as the key's account. With "sign in with Ryzome" it holds no key: someone who may manage the server runs `/ryzome connect`, approves the bot in the browser, and the bot acts through that approval until it is ended. The second way adds a third command, `/ryzome`, and is the one meant for a newsroom's own server.
+The bot reaches Ryzome in one of two ways. With an API key it acts as the key's account. With "sign in with Ryzome" it holds no key: someone who may manage the server runs `/ryzome connect`, approves the bot in the browser, and the bot acts through that approval until it is ended. The second way adds a third command, `/ryzome`.
 
 A fourth command, `/ask question`, puts a question to Ryzome's AI with a story's bundle attached. It is off unless `DISCORD_ASK_ROLE_ID` names the one role that may use it. A run it starts can read and edit everything in the connected Ryzome account and can use the web, and the bot cannot narrow that. Read the `/ask` section below before switching it on.
 
-This is a demo. The package is private and is not published to npm. One running copy serves one Discord server.
+What is specific to a newsroom is the wording. The command and option names (`/story new`, `slug`, `section`) and the replies, such as "Only editors can use this command", are fixed in the code. A new post gets the forum tag "Pitched" only if the forum has a tag of that name. Which role may use the commands and which forum the posts go to are settings.
+
+## Run it in your own server
+
+There is no shared bot to invite, and the package is not published to npm. One running copy serves one Discord server, so to use the bot you run your own copy:
+
+1. Create your own Discord application with a bot and install it in your server. See [Discord setup the bot expects](#discord-setup-the-bot-expects).
+2. Host the code where Discord can reach it over HTTPS. See [Running it](#running-it) and [DEPLOY.md](./DEPLOY.md).
+3. Set a Ryzome API key for the account that should own the bundles, and the IDs of your server, forum and role. See [Configuration](#configuration).
+
+Start with an API key. "Sign in with Ryzome" needs a sign-in app that a Ryzome admin registers for your copy.
 
 ## How it works
 
@@ -100,7 +110,7 @@ Every use spends the document and storage allowance of the one Ryzome account be
 | `/save` | 20 in 10 minutes | 200 in 24 hours |
 | `/ask` | 5 in 10 minutes | 60 in 24 hours |
 
-- A use is counted when a command passes its checks and starts work. A refused link, a refused file, or a `/save` or `/ask` outside a story post is not counted. A file save that is told to try again is counted. So is a question that is refused because an earlier one is still under way.
+- A use is counted when a command passes its checks and starts work. A refused link, a refused file, or a `/save` or `/ask` outside a story post is not counted. A file save that is told to try again is counted. So is a question that is refused because an earlier one is still under way. With sign-in, a command that stops because the sign-in gave no access token is not counted.
 - The windows are rolling: "24 hours" is the last 24 hours, not a calendar day.
 - The counts are kept in memory. A restart clears them.
 
@@ -108,7 +118,7 @@ Every use spends the document and storage allowance of the one Ryzome account be
 
 These exist only when the bot signs in to Ryzome. `connect` and `disconnect` need the Manage Server permission (or Administrator), which the bot reads from Discord's signed request. The editors role is not enough, and is not needed. `status` is open to editors as well.
 
-- **`connect`** answers privately with a sign-in link. The link works once, for 10 minutes, and a newer link cancels an older one. A server gets at most five links an hour. Whoever opens the link decides which Ryzome account is connected, so the person who ran the command should use it themselves. The bot asks for access to documents and files and for nothing else Ryzome offers. With `/ask` on it also asks for access to conversations and to run Ryzome's AI. It keeps a sign-in only with exactly the permissions it asked for: if any is switched off on the approval page, or Ryzome grants more, nothing is connected and what was granted is cancelled.
+- **`connect`** answers privately with a sign-in link. The link works once, for 10 minutes, and a newer link cancels an older one. A server gets at most five links an hour. Whoever opens the link decides which Ryzome account is connected, so the person who ran the command should use it themselves. The bot asks for access to documents and files, to stay signed in, and for the three identity permissions Ryzome requires of every API client, which it does not use. With `/ask` on it also asks for access to conversations and to run Ryzome's AI. It keeps a sign-in only with exactly the permissions it asked for: if any is switched off on the approval page, or Ryzome grants more, nothing is connected and what was granted is cancelled.
 - **`disconnect`** cancels the sign-in at Ryzome, then deletes the sign-in and this server's story records from the bot. The records go even when Ryzome cannot be reached, and the reply says when Ryzome did not confirm. A sign-in link that is still open stops working. A sign-in that is already being finished in the browser is finished first and then disconnected, so the reply always matches what the bot holds. Bundles already in Ryzome are not touched.
 - **`status`** shows whether Ryzome is connected, since when, with which permissions, and which commands are on. While `/ask` is on it also says that `/ask` is for the chief editor only and what a run can reach. It never shows an account name. The bot does not read one.
 
@@ -159,27 +169,22 @@ The secrets are typed into the host by the account owner. Keep them, and all ser
 
 ## What the bot stores and logs
 
-- **Stored:** one row per story in the SQLite file, holding the server ID, the forum post ID, the bundle ID and the time. No names, slugs, links or files are stored by the bot.
-- **Stored with sign-in:** one row for the server's sign-in, holding the server ID, Ryzome's refresh token sealed with AES-256-GCM under `DISCORD_RYZOME_TOKEN_KEY`, the permissions granted, the Discord ID of the member who ran `/ryzome connect`, and the times it was made and last refreshed. A sealed token opens only under that key and only for the server it was sealed for. Access tokens, sign-in links and their one-time values are kept in memory only. The bot never reads or stores the Ryzome account's name or email.
-- **Stored after a removal:** the server ID and the time the bot was first found to be gone from the server, until the server is seen again or its records are deleted.
-- **Kept in memory only:** the IDs of the commands received in the last ten minutes, and the times of recent uses per member and per server for the limits. A member's count is kept under that member's Discord user ID. A timer drops it an hour after the member's last counted `/story new` and 10 minutes after their last counted `/save`, whether or not another command arrives. Nothing in memory is written to the SQLite file or to the logs.
-- **Kept in memory only, with `/ask` on:** a question and its answer while the question is under way, the Discord user ID of each member with a question under way, and the times of recent questions per member and per server. A member's count is dropped 10 minutes after their last counted `/ask`. Neither a question nor an answer is written to the SQLite file or to the logs.
-- **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, Discord's own error code, the name of an error's type, a duration, a byte count, the number of a retried attempt, the server, post and interaction IDs, and at startup the port and the operating-system user ID the bot runs as. Slugs, links, file names, Discord user IDs, tokens and error messages are not logged.
-- **Logged with sign-in:** the outcome of each sign-in, refresh, disconnect and removal check, with the server ID. Tokens, one-time codes, sign-in links and the member's ID are not logged. A request to the callback address that names no sign-in link the bot knows is not logged at all.
-- **Logged with `/ask` on:** the outcome of each question, with Ryzome's ID for its run, the failing step, an HTTP status, the duration and the server and post IDs, and a line when its conversation was left in the account or could not be deleted. The run's ID is how a run is found in Ryzome later. The question, the answer and the member's ID are not logged.
-- **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts, and with sign-in the server has to run `/ryzome connect` again. Open a new post with `/story new`.
+The bot keeps one row per story in the SQLite file, and with sign-in one row for the server's sign-in, which holds Ryzome's refresh token sealed under `DISCORD_RYZOME_TOKEN_KEY`. [PRIVACY-NOTES.md](./PRIVACY-NOTES.md) lists everything the bot reads, keeps, sends and logs.
 
-### How a sign-in is kept alive, and how it ends
+If the SQLite file is lost, the forum posts and the bundles remain, but `/save` no longer works in the older posts, and with sign-in the server has to run `/ryzome connect` again. Open a new post with `/story new`.
 
-Ryzome's access tokens last minutes, so the bot trades its refresh token for new tokens as it goes, about four times an hour while the commands are in use and once a week when they are not. Ryzome replaces the refresh token on every trade, and a used one that is sent a second time ends the whole sign-in. So the bot runs one trade at a time, marks the sign-in in the file before the token leaves, stores the new token before it uses anything, and never sends a token twice. If the answer to a trade is lost, the sign-in is treated as ended and someone runs `/ryzome connect` again. The one exception is a request that provably never left the bot, because the host's name did not resolve or the connection was refused. That one is simply tried again at the next command. A sign-in found mid-trade when the bot starts is treated as ended too. So is one whose trade comes back with other permissions than the bot asked for, and the tokens from that trade are cancelled.
+### How a sign-in ends
 
-A sign-in also ends when someone runs `/ryzome disconnect`, when Ryzome cancels it on its side, when the bot is removed from the server, and when `DISCORD_ASK_ROLE_ID` is set or removed, because the bot then asks for other permissions than the sign-in has. To end a sign-in, run `/ryzome disconnect`.
+While a sign-in stands, the bot renews it by itself: whenever a command needs it, and once a week when none does.
+
+A sign-in ends when someone runs `/ryzome disconnect`, when Ryzome cancels it on its side, and when the bot is removed from the server. The bot also treats it as ended when the answer to a renewal is lost, when a renewal comes back with other permissions than the bot asked for, and when the bot starts and finds a renewal half done. It ends too when `DISCORD_ASK_ROLE_ID` is set or removed, because the bot then asks for other permissions than the sign-in has. After any of these, someone with Manage Server runs `/ryzome connect` again.
 
 ### When the bot is removed from its server
 
 Discord does not tell this kind of bot that it was removed, so once an hour the bot asks Discord which servers it is in. It acts only on a clear answer. An error, a rate limit or a timeout counts as no answer. So does an answer to a bot token that Discord says belongs to another application, because that answer lists the other application's servers. With such a token the bot does not start at all.
 
 - After two answers in a row that do not list the server, the bot cancels the sign-in at Ryzome.
+- From the first such answer until the server is listed again, the bot skips the weekly renewal.
 - Once the server has been missing for 24 hours, the bot deletes that server's records. With an API key there is no sign-in to cancel, and only this step applies.
 - If the server is listed again before then, nothing more happens. A cancelled sign-in stays cancelled, and someone runs `/ryzome connect`.
 
@@ -211,11 +216,9 @@ pnpm --filter @ryzome-ai/discord-ryzome start
 
 `GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits. A question that is still waiting for its answer is told that the bot is restarting. Its run goes on at Ryzome, so its conversation stays in the account. A question whose run was not started yet starts none.
 
-The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself, see [DEPLOY.md](./DEPLOY.md).
+The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself. [DEPLOY.md](./DEPLOY.md) has the image and the hosting settings.
 
 Run one copy only. The records are in a SQLite file, which cannot be shared between copies. With sign-in a second copy would also spend the first one's refresh token and end the sign-in.
-
-See [DEPLOY.md](./DEPLOY.md) for the container image and the hosting settings, and [PRIVACY-NOTES.md](./PRIVACY-NOTES.md) for a full list of what the bot reads, keeps, sends and logs.
 
 ## Development
 
@@ -226,10 +229,3 @@ pnpm --filter @ryzome-ai/discord-ryzome lint:check
 ```
 
 The tests use made-up IDs and stand-ins for Discord and Ryzome. They make no network calls.
-
-## Not built yet
-
-- Holding a run that `/ask` starts to one story's bundle. Until a run can be narrowed, the role limit is the only limit the bot puts on `/ask`.
-- Saving audio, video and text files from Discord
-- Right-click "save this message"
-- Moving a story's forum tag as the story progresses

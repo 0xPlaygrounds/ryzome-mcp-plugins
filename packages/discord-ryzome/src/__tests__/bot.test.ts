@@ -15,7 +15,6 @@ import { fakeRyzome, RYZOME_API_URL, RYZOME_APP_URL } from "./fake-ryzome.js";
 import {
 	ASK_SCOPE,
 	CLIENT_ID,
-	discordSigner,
 	FULL_SCOPE,
 	fakeSignInServer,
 	ISSUER,
@@ -27,8 +26,10 @@ import {
 	ADMINISTRATOR,
 	BUNDLE_ID,
 	CHIEF_EDITOR_ROLE_ID,
+	discordSigner,
 	EDITORS_ROLE_ID,
 	GUILD_ID,
+	linkStory,
 	OTHER_GUILD_ID,
 	STORY_THREAD_ID,
 	temporaryStorePath,
@@ -295,11 +296,7 @@ async function establishedInstall(held: Held = { signIn: true, story: true }) {
 	if (held.signIn) await install.signIn();
 
 	if (held.story) {
-		install.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(install.stories);
 	}
 
 	const discord = {
@@ -537,6 +534,53 @@ describe("startBot with a sign-in that has been idle", () => {
 		vi.setSystemTime(START_TIME + KEEP_ALIVE_AFTER_MS);
 		await vi.advanceTimersByTimeAsync(REMOVAL_CHECK_INTERVAL_MS);
 		await vi.waitFor(() => expect(refreshes(install)).toHaveLength(1));
+	});
+
+	it("leaves it alone while the server is marked missing, so a sign-in that is being cancelled is not renewed", async () => {
+		vi.useFakeTimers({
+			toFake: [...timers],
+			now: START_TIME + KEEP_ALIVE_AFTER_MS,
+		});
+
+		const { env, install, answer, guildListsAsked } =
+			await establishedInstall();
+
+		const bot = await start(env, answer);
+
+		// The first hourly run misses the server, and would refresh right after.
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+		await running?.stop(1000);
+		running = undefined;
+
+		expect(install.absences.missingSince(GUILD_ID)).toBeDefined();
+		expect(refreshes(install)).toEqual([]);
+	});
+
+	it("keeps running, and renews nothing, when the hourly run cannot read the records file", async () => {
+		vi.useFakeTimers({ toFake: [...timers], now: START_TIME });
+
+		const { env, install, discord, answer, guildListsAsked } =
+			await establishedInstall();
+
+		discord.botIsInServer = true;
+
+		const bot = await start(env, answer);
+
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+
+		// From here on, every look at the note of an absence fails.
+		install.records.exec("DROP TABLE absences");
+		vi.setSystemTime(START_TIME + KEEP_ALIVE_AFTER_MS);
+		await vi.advanceTimersByTimeAsync(REMOVAL_CHECK_INTERVAL_MS);
+
+		await vi.waitFor(() =>
+			expect(bot.logLines.map((line) => JSON.parse(line))).toContainEqual(
+				expect.objectContaining({ event: "grant_refresh", outcome: "failed" }),
+			),
+		);
+
+		expect(refreshes(install)).toEqual([]);
+		expect((await fetch(`${bot.url}/healthz`)).status).toBe(200);
 	});
 
 	it("lets a refresh under way finish before it closes the file", async () => {

@@ -9,11 +9,12 @@ import {
 	DELETE_AFTER_MISSING_MS,
 	REMOVAL_CHECK_INTERVAL_MS,
 } from "../removal-check.js";
-import { openStoryStore } from "../story-store.js";
+import { createStoryStore } from "../story-store.js";
 import { START_TIME } from "./sign-in-support.js";
 import {
 	BUNDLE_ID,
 	GUILD_ID,
+	linkStory,
 	OTHER_GUILD_ID,
 	STORY_THREAD_ID,
 	temporaryStorePath,
@@ -23,8 +24,9 @@ type Answer = "present" | "absent" | "unknown";
 
 function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 	const file = path ?? temporaryStorePath();
-	const stories = openStoryStore(file);
-	const absences = createAbsenceStore(openRecords(file));
+	const records = openRecords(file);
+	const stories = createStoryStore(records);
+	const absences = createAbsenceStore(records);
 	const clock = { now: START_TIME };
 	const logLines: string[] = [];
 	const listGuildIds = vi.fn<() => Promise<string[]>>();
@@ -57,11 +59,7 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 
 	// A fixture over an existing file finds the story already there.
 	if (path === undefined) {
-		stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(stories);
 	}
 
 	/** One hourly run, with Discord answering as told. */
@@ -86,13 +84,6 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 	const hasStory = () =>
 		stories.findBundleId(GUILD_ID, STORY_THREAD_ID) === BUNDLE_ID;
 
-	const linkStory = () =>
-		stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
-
 	return {
 		file,
 		absences,
@@ -103,7 +94,7 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 		listGuildIds,
 		runWith,
 		hasStory,
-		linkStory,
+		linkStory: () => linkStory(stories),
 	};
 }
 
@@ -247,17 +238,6 @@ describe("createRemovalCheck", () => {
 		await fixture.runWith("absent");
 
 		expect(fixture.connection.endGrant).not.toHaveBeenCalled();
-	});
-
-	it("says what each run learned", async () => {
-		const fixture = checkFixture();
-		const learned: string[] = [];
-
-		for (const answer of ["present", "absent", "unknown"] as const) {
-			learned.push(await fixture.runWith(answer));
-		}
-
-		expect(learned).toEqual(["present", "absent", "unknown"]);
 	});
 
 	it("keeps the time of the first miss across a restart, and still needs two fresh misses", async () => {

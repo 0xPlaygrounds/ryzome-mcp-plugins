@@ -1,10 +1,9 @@
 import type { AbsenceStore } from "./absence-store.js";
 import type { GrantStore } from "./grant-store.js";
-import type { Logger } from "./log.js";
+import { describeFailure, type LogFields, type Logger } from "./log.js";
 import {
 	createPendingSignIns,
 	type PendingSignIn,
-	type PendingSignIns,
 } from "./pending-sign-ins.js";
 import {
 	type IssuedTokens,
@@ -133,7 +132,6 @@ export interface ConnectionSettings {
 	checkAccount: AccountCheck;
 	logger: Logger;
 	now?: () => number;
-	pending?: PendingSignIns;
 }
 
 interface HeldAccessToken {
@@ -180,12 +178,6 @@ function completeGrant(
 	return granted === "exact" ? { refreshToken, scope } : granted;
 }
 
-function failureFields(cause: unknown) {
-	return cause instanceof OAuthError
-		? { stage: `oauth:${cause.operation}`, status: cause.status }
-		: { errorName: cause instanceof Error ? cause.name : undefined };
-}
-
 /**
  * One server's sign-in to Ryzome, from the link to the last refresh. The
  * refresh token is stored sealed. Access tokens are held in memory only.
@@ -214,7 +206,7 @@ export function createRyzomeConnection(
 		settings;
 
 	const now = settings.now ?? Date.now;
-	const pending = settings.pending ?? createPendingSignIns(now);
+	const pending = createPendingSignIns(now);
 	const accessTokens = new Map<string, HeldAccessToken>();
 	const refreshes = new Map<string, Promise<string>>();
 	const generations = new Map<string, number>();
@@ -240,6 +232,14 @@ export function createRyzomeConnection(
 		}
 	};
 
+	/** Ends a sign-in that a refresh has shown to be unusable, and says why in the log. */
+	const breakGrant = (guildId: string, why: LogFields): NotConnectedError => {
+		grants.markBroken(guildId);
+		logger.error("grant_refresh", { outcome: "broken", ...why, guildId });
+
+		return new NotConnectedError();
+	};
+
 	const refreshOnce = async (guildId: string): Promise<string> => {
 		const grant = grants.find(guildId);
 
@@ -248,14 +248,7 @@ export function createRyzomeConnection(
 		const refreshToken = seal.open(guildId, grant.sealedRefreshToken);
 
 		if (refreshToken === undefined) {
-			grants.markBroken(guildId);
-			logger.error("grant_refresh", {
-				outcome: "broken",
-				stage: "unseal",
-				guildId,
-			});
-
-			throw new NotConnectedError();
+			throw breakGrant(guildId, { stage: "unseal" });
 		}
 
 		// Marked in the file before the token leaves. A stop or a crash from here
@@ -270,24 +263,18 @@ export function createRyzomeConnection(
 				.revoke(refreshToken, "refresh_token")
 				.then(
 					() => undefined,
-					(cause: unknown) => failureFields(cause),
+					(cause: unknown) => describeFailure(cause),
 				);
-
-			grants.markBroken(guildId);
 
 			// Without Ryzome's confirmation the earlier sign-in may still work
 			// there, with the permissions it was approved under. The line has to
 			// say so, because nothing else will.
-			logger.error("grant_refresh", {
-				outcome: "broken",
+			throw breakGrant(guildId, {
 				...notCancelled,
 				stage: notCancelled
 					? "other-permissions:cancel-not-confirmed"
 					: "other-permissions",
-				guildId,
 			});
-
-			throw new NotConnectedError();
 		}
 
 		let issued: IssuedTokens;
@@ -302,32 +289,17 @@ export function createRyzomeConnection(
 				throw new RyzomeUnreachableError();
 			}
 
-			grants.markBroken(guildId);
-			logger.error("grant_refresh", {
-				outcome: "broken",
-				...failureFields(cause),
-				guildId,
-			});
-
-			throw new NotConnectedError();
+			throw breakGrant(guildId, describeFailure(cause));
 		}
 
-		// A refresh brings back the permissions the grant had. Fewer means the
-		// approval was narrowed at Ryzome, and more was never asked for. Either
-		// way the new tokens are cancelled and someone signs in again.
+		// The same rule as at sign-in. The new tokens are cancelled first.
 		if (
 			issued.scope !== undefined &&
 			grantedScopes(issued.scope, oauth.scopes) !== "exact"
 		) {
 			await discard(issued);
-			grants.markBroken(guildId);
-			logger.error("grant_refresh", {
-				outcome: "broken",
-				stage: "scope",
-				guildId,
-			});
 
-			throw new NotConnectedError();
+			throw breakGrant(guildId, { stage: "scope" });
 		}
 
 		// The new refresh token is in the file before anything uses the new
@@ -350,14 +322,8 @@ export function createRyzomeConnection(
 
 		if (!stored) {
 			await discard(issued);
-			grants.markBroken(guildId);
-			logger.error("grant_refresh", {
-				outcome: "broken",
-				stage: "store",
-				guildId,
-			});
 
-			throw new NotConnectedError();
+			throw breakGrant(guildId, { stage: "store" });
 		}
 
 		hold(guildId, issued);
@@ -474,7 +440,7 @@ export function createRyzomeConnection(
 		} catch (cause) {
 			logger.error("sign_in", {
 				outcome: "exchange-failed",
-				...failureFields(cause),
+				...describeFailure(cause),
 				guildId,
 			});
 

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDiscordApi, DiscordApiError } from "../discord-api.js";
+import {
+	createDiscordApi,
+	DiscordApiError,
+	ForeignTokenError,
+} from "../discord-api.js";
 
 const settings = {
 	applicationId: "400000000000000001",
@@ -28,6 +32,13 @@ function discordWith(...responses: Response[]) {
 	};
 
 	return { api, send, sleep, sent };
+}
+
+function guildPage(first: number, count: number) {
+	return Array.from({ length: count }, (_, index) => ({
+		id: String(600000000000000000n + BigInt(first + index)),
+		name: "made-up server",
+	}));
 }
 
 async function failureOf(call: Promise<unknown>): Promise<DiscordApiError> {
@@ -227,5 +238,54 @@ describe("createDiscordApi", () => {
 			code: 0,
 		});
 		expect(failure.message).not.toContain("made-up reply text");
+	});
+
+	it("lists every server the bot is in, page by page, with the bot token", async () => {
+		const { api, sent } = discordWith(
+			Response.json(guildPage(0, 200)),
+			Response.json(guildPage(200, 3)),
+		);
+
+		const guildIds = await api.listGuildIds();
+
+		expect(guildIds).toHaveLength(203);
+		expect(guildIds.at(-1)).toBe("600000000000000202");
+		expect(sent(0).url).toBe(
+			"https://discord.com/api/v10/users/@me/guilds?limit=200",
+		);
+		expect(sent(0).headers.get("Authorization")).toBe("Bot made-up-bot-token");
+		expect(sent(1).url).toBe(
+			"https://discord.com/api/v10/users/@me/guilds?limit=200&after=600000000000000199",
+		);
+	});
+
+	it("gives no list when Discord refuses or the answer cannot be read", async () => {
+		const { api } = discordWith(
+			Response.json({ code: 0 }, { status: 429 }),
+			Response.json({ message: "made-up" }),
+		);
+
+		await expect(api.listGuildIds()).rejects.toBeInstanceOf(DiscordApiError);
+		await expect(api.listGuildIds()).rejects.toThrow();
+	});
+
+	it("accepts the bot token only when Discord says it is this application's own", async () => {
+		const { api, sent } = discordWith(
+			Response.json({ id: settings.applicationId }),
+			Response.json({ id: "400000000000000009" }),
+			Response.json({ code: 0 }, { status: 401 }),
+		);
+
+		await expect(api.confirmOwnToken()).resolves.toBeUndefined();
+		await expect(api.confirmOwnToken()).rejects.toBeInstanceOf(
+			ForeignTokenError,
+		);
+		await expect(api.confirmOwnToken()).rejects.toMatchObject({
+			operation: "getApplication",
+			status: 401,
+		});
+
+		expect(sent(0).url).toBe("https://discord.com/api/v10/applications/@me");
+		expect(sent(0).headers.get("Authorization")).toBe("Bot made-up-bot-token");
 	});
 });

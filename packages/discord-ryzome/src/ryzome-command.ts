@@ -75,9 +75,7 @@ function disconnectMessage(outcome: RevokeOutcome): string {
 
 /**
  * `/ryzome connect`, `disconnect` and `status`. Connect and disconnect are for
- * members who may manage the server. Status is also open to editors. The gate
- * is checked here, in the bot, because a server's admins can change who
- * Discord lets run a command.
+ * members who may manage the server. Status is also open to editors.
  */
 export function handleRyzome(
 	interaction: CommandInteraction,

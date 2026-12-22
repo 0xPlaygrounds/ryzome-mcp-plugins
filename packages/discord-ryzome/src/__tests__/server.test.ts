@@ -1,4 +1,3 @@
-import { generateKeyPairSync, sign } from "node:crypto";
 import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -15,27 +14,9 @@ import {
 	MAX_BODY_BYTES,
 } from "../server.js";
 import { createSignatureVerifier } from "../signature.js";
+import { discordSigner } from "./support.js";
 
-const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-
-const publicKeyHex = Buffer.from(
-	publicKey.export({ format: "jwk" }).x ?? "",
-	"base64url",
-).toString("hex");
-
-function signedHeaders(
-	body: string,
-	timestamp = String(Math.floor(Date.now() / 1000)),
-) {
-	return {
-		"X-Signature-Ed25519": sign(
-			null,
-			Buffer.from(timestamp + body),
-			privateKey,
-		).toString("hex"),
-		"X-Signature-Timestamp": timestamp,
-	};
-}
+const { publicKeyHex, headersFor: signedHeaders } = discordSigner();
 
 const COMMAND_BODY = JSON.stringify({
 	id: "300000000000000001",

@@ -36,22 +36,23 @@ const publicOrigin = z.string().refine((value) => {
 /** 32 random bytes in base64, the way `openssl rand -base64 32` prints them. */
 const tokenKey = z.string().regex(/^[A-Za-z0-9+/]{43}=$/);
 
+/** The variables every running copy needs, whichever way it reaches Ryzome. */
+const neededSchema = z.object({
+	DISCORD_APPLICATION_ID: snowflake,
+	DISCORD_PUBLIC_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
+	DISCORD_BOT_TOKEN: z.string().min(1),
+	DISCORD_GUILD_ID: snowflake,
+	DISCORD_STORY_FORUM_CHANNEL_ID: snowflake,
+	DISCORD_EDITORS_ROLE_ID: snowflake,
+	DISCORD_RYZOME_DB_PATH: z.string().min(1),
+});
+
 /**
- * Only the three variables with a default are always present. Any other may
+ * Only the four variables with a default are always present. Any other may
  * be missing while the service is being set up. A value that is present must
  * be well formed.
  */
-const environmentSchema = z.object({
-	DISCORD_APPLICATION_ID: snowflake.optional(),
-	DISCORD_PUBLIC_KEY: z
-		.string()
-		.regex(/^[0-9a-fA-F]{64}$/)
-		.optional(),
-	DISCORD_BOT_TOKEN: z.string().min(1).optional(),
-	DISCORD_GUILD_ID: snowflake.optional(),
-	DISCORD_STORY_FORUM_CHANNEL_ID: snowflake.optional(),
-	DISCORD_EDITORS_ROLE_ID: snowflake.optional(),
-	DISCORD_RYZOME_DB_PATH: z.string().min(1).optional(),
+const environmentSchema = neededSchema.partial().extend({
 	RYZOME_API_KEY: z.string().min(1).optional(),
 	RYZOME_OAUTH_CLIENT_ID: z
 		.string()
@@ -68,20 +69,9 @@ const environmentSchema = z.object({
 
 type Environment = z.infer<typeof environmentSchema>;
 
-/** The variables every running copy needs, whichever way it reaches Ryzome. */
-const ALWAYS_NEEDED = [
-	"DISCORD_APPLICATION_ID",
-	"DISCORD_PUBLIC_KEY",
-	"DISCORD_BOT_TOKEN",
-	"DISCORD_GUILD_ID",
-	"DISCORD_STORY_FORUM_CHANNEL_ID",
-	"DISCORD_EDITORS_ROLE_ID",
-	"DISCORD_RYZOME_DB_PATH",
-] as const;
-
 const EITHER_CREDENTIAL = "RYZOME_OAUTH_CLIENT_ID or RYZOME_API_KEY";
 
-/** A name the setup log may carry. Names only: there is no place for a value. */
+/** A name the setup log may carry. */
 export type MissingSetting = keyof Environment | typeof EITHER_CREDENTIAL;
 
 /**
@@ -229,49 +219,36 @@ export function loadConfig(env: NodeJS.ProcessEnv): Startup {
 		throw new ConfigError("invalid", ["DISCORD_ASK_ROLE_ID"]);
 	}
 
-	const {
-		DISCORD_APPLICATION_ID: applicationId,
-		DISCORD_PUBLIC_KEY: publicKey,
-		DISCORD_BOT_TOKEN: botToken,
-		DISCORD_GUILD_ID: guildId,
-		DISCORD_STORY_FORUM_CHANNEL_ID: storyForumChannelId,
-		DISCORD_EDITORS_ROLE_ID: editorsRoleId,
-		DISCORD_RYZOME_DB_PATH: databasePath,
-	} = values;
-
 	const credential = credentialFrom(values);
+	const needed = neededSchema.safeParse(values);
 
-	if (
-		applicationId === undefined ||
-		publicKey === undefined ||
-		botToken === undefined ||
-		guildId === undefined ||
-		storyForumChannelId === undefined ||
-		editorsRoleId === undefined ||
-		databasePath === undefined ||
-		Array.isArray(credential)
-	) {
-		const missing: MissingSetting[] = ALWAYS_NEEDED.filter(
-			(name) => values[name] === undefined,
-		);
+	if (!needed.success || Array.isArray(credential)) {
+		const missing: MissingSetting[] = neededSchema
+			.keyof()
+			.options.filter((name) => values[name] === undefined);
 
 		if (Array.isArray(credential)) missing.push(...credential);
 
-		return { mode: "setup", port: values.PORT, publicKey, missing };
+		return {
+			mode: "setup",
+			port: values.PORT,
+			publicKey: values.DISCORD_PUBLIC_KEY,
+			missing,
+		};
 	}
 
 	return {
 		mode: "serving",
 		config: {
-			applicationId,
-			publicKey,
-			botToken,
-			guildId,
-			storyForumChannelId,
-			editorsRoleId,
+			applicationId: needed.data.DISCORD_APPLICATION_ID,
+			publicKey: needed.data.DISCORD_PUBLIC_KEY,
+			botToken: needed.data.DISCORD_BOT_TOKEN,
+			guildId: needed.data.DISCORD_GUILD_ID,
+			storyForumChannelId: needed.data.DISCORD_STORY_FORUM_CHANNEL_ID,
+			editorsRoleId: needed.data.DISCORD_EDITORS_ROLE_ID,
 			credential,
 			askRoleId: values.DISCORD_ASK_ROLE_ID,
-			databasePath,
+			databasePath: needed.data.DISCORD_RYZOME_DB_PATH,
 			port: values.PORT,
 			ryzomeApiUrl: values.RYZOME_API_URL,
 			ryzomeAppUrl: values.RYZOME_APP_URL,

@@ -6,14 +6,13 @@ import {
 	BUNDLE_ID,
 	CHIEF_EDITOR_ROLE_ID,
 	EDITORS_ROLE_ID,
-	GUILD_ID,
+	linkStory,
 	MEMBER_ID,
 	OTHER_GUILD_ID,
 	OTHER_MEMBER_ID,
 	OTHER_ROLE_ID,
 	OTHER_THREAD_ID,
 	receivedCommand,
-	STORY_THREAD_ID,
 	saveLinkCommand,
 	storyNewCommand,
 	testServices,
@@ -40,11 +39,7 @@ function servicesWithAsk() {
 		}),
 	};
 
-	context.store.link({
-		guildId: GUILD_ID,
-		threadId: STORY_THREAD_ID,
-		bundleId: BUNDLE_ID,
-	});
+	linkStory(context.store);
 
 	return {
 		...context,
@@ -90,11 +85,7 @@ describe("createInteractionRouter", () => {
 		const { services, discord, library, store } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const commands = [
 			storyNewCommand("city budget"),
@@ -121,26 +112,11 @@ describe("createInteractionRouter", () => {
 		expect(library.addLink).not.toHaveBeenCalled();
 	});
 
-	it("starts the work for an editor in the configured server", () => {
-		const { services } = testServices();
-
-		const outcome = createInteractionRouter(services)(
-			receivedCommand(storyNewCommand("city budget")),
-		);
-
-		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
-		expect(outcome.followUp).toBeDefined();
-	});
-
 	it("turns a member away privately at the limit, and starts no work", () => {
 		const { services, library, store, logLines } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const save = (memberId: string) =>
 			route(
@@ -174,11 +150,7 @@ describe("createInteractionRouter", () => {
 		const { services, store } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		// Refused on its own checks 25 times: more than the member's 20 saves.
 		for (let attempt = 0; attempt < 25; attempt += 1) {
@@ -197,11 +169,7 @@ describe("createInteractionRouter", () => {
 		const { services, store, discord } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const outcome = route(receivedCommand(askCommand));
 

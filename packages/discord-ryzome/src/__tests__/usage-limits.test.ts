@@ -30,6 +30,12 @@ function refusalOf(verdict: UseVerdict) {
 	return verdict;
 }
 
+function countedUseOf(verdict: UseVerdict) {
+	if (!verdict.allowed) throw new Error("Expected the use to be counted");
+
+	return verdict;
+}
+
 describe("createUsageLimits", () => {
 	it.each([
 		["save", 20, 10 * MINUTE],
@@ -124,6 +130,50 @@ describe("createUsageLimits", () => {
 		expect(limits.takeUse("story new", GUILD_ID, memberNumber(1)).allowed).toBe(
 			true,
 		);
+	});
+
+	it("takes a use that is given back off the count, once", () => {
+		const limits = createUsageLimits();
+
+		const first = countedUseOf(
+			limits.takeUse("story new", GUILD_ID, MEMBER_ID),
+		);
+
+		for (let use = 1; use < 5; use += 1) {
+			limits.takeUse("story new", GUILD_ID, MEMBER_ID);
+		}
+
+		expect(limits.takeUse("story new", GUILD_ID, MEMBER_ID).allowed).toBe(
+			false,
+		);
+
+		// Giving the same use back twice frees one use, not two.
+		first.giveBack();
+		first.giveBack();
+
+		expect(limits.takeUse("story new", GUILD_ID, MEMBER_ID).allowed).toBe(true);
+		expect(limits.takeUse("story new", GUILD_ID, MEMBER_ID).allowed).toBe(
+			false,
+		);
+	});
+
+	it("holds a member's count no longer for a use that was given back", () => {
+		const limits = createUsageLimits();
+
+		// The only use: the member's and the server's count go with it.
+		countedUseOf(limits.takeUse("story new", GUILD_ID, MEMBER_ID)).giveBack();
+		expect(limits.size).toBe(0);
+
+		limits.takeUse("story new", GUILD_ID, MEMBER_ID);
+		vi.advanceTimersByTime(30 * MINUTE);
+		countedUseOf(limits.takeUse("story new", GUILD_ID, MEMBER_ID)).giveBack();
+
+		// An hour after the use that still counts, not after the one given back.
+		vi.advanceTimersByTime(30 * MINUTE - 1);
+		expect(limits.size).toBe(2);
+
+		vi.advanceTimersByTime(1);
+		expect(limits.size).toBe(1);
 	});
 
 	it("drops a member's count an hour after their last use at most, with no later command to prompt it", () => {

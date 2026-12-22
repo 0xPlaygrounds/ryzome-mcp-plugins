@@ -11,16 +11,15 @@ import {
 } from "./sign-in-support.js";
 import {
 	ADMINISTRATOR,
-	BUNDLE_ID,
 	CHIEF_EDITOR_ROLE_ID,
 	GUILD_ID,
 	INTERACTION_TOKEN,
+	linkStory,
 	MANAGE_SERVER,
 	OTHER_GUILD_ID,
 	OTHER_ROLE_ID,
 	receivedCommand,
 	ryzomeCommand,
-	STORY_THREAD_ID,
 	saveLinkCommand,
 	storyNewCommand,
 	testServices,
@@ -193,11 +192,7 @@ describe("/ryzome status and disconnect", () => {
 		const { route, fixture, discord, store } = signInServices();
 
 		await fixture.signIn();
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const outcome = route(
 			receivedCommand(ryzomeCommand("disconnect"), {
@@ -224,11 +219,7 @@ describe("story commands in sign-in mode", () => {
 	it("are refused, with nothing started, while the server has no working sign-in", () => {
 		const { route, discord, library, store } = signInServices();
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		for (const command of [
 			storyNewCommand("city budget"),
@@ -260,11 +251,41 @@ describe("story commands in sign-in mode", () => {
 		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});
 
-	it("run once the server is connected", async () => {
+	it("are counted once the sign-in gives a token, so a member's limit holds with sign-in too", async () => {
 		const { route, fixture, library } = signInServices();
+		const run = () => route(receivedCommand(storyNewCommand("city budget")));
+		const allowed = USAGE_LIMITS["story new"].member.uses;
 
 		await fixture.signIn();
-		await route(receivedCommand(storyNewCommand("city budget"))).followUp?.();
+
+		for (let use = 1; use <= allowed; use += 1) {
+			await run().followUp?.();
+		}
+
+		const refused = run();
+
+		expect(contentOf(refused)).toContain("You've reached");
+		expect(refused.followUp).toBeUndefined();
+		expect(library.createStoryBundle).toHaveBeenCalledTimes(allowed);
+	});
+
+	it("are not counted while Ryzome's sign-in service cannot be reached, so retries don't use up the member's limit", async () => {
+		const { route, fixture, library } = signInServices();
+		const run = () => route(receivedCommand(storyNewCommand("city budget")));
+
+		await fixture.signIn();
+		fixture.clock.now += ACCESS_TOKEN_SECONDS * 1000;
+		fixture.server.outage.on = true;
+
+		// As many tries as the member may open stories in an hour.
+		for (let use = 1; use <= USAGE_LIMITS["story new"].member.uses; use += 1) {
+			await run().followUp?.();
+		}
+
+		expect(library.createStoryBundle).not.toHaveBeenCalled();
+
+		fixture.server.outage.on = false;
+		await run().followUp?.();
 
 		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});
@@ -314,11 +335,7 @@ describe("/ask in sign-in mode", () => {
 			ask: { roleId: CHIEF_EDITOR_ROLE_ID, library: asking },
 		});
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const ask = () =>
 			route(

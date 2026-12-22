@@ -1,6 +1,7 @@
 import { RyzomeApiError } from "@ryzome-ai/ryzome-core";
 import type { MissingSetting } from "./config.js";
 import { DiscordApiError } from "./discord-api.js";
+import { OAuthError } from "./ryzome-oauth.js";
 import { RyzomeRunError } from "./ryzome-runs.js";
 
 /**
@@ -79,6 +80,10 @@ export function describeFailure(cause: unknown): LogFields {
 			status: cause.status,
 			code: cause.code,
 		};
+	}
+
+	if (cause instanceof OAuthError) {
+		return { stage: `oauth:${cause.operation}`, status: cause.status };
 	}
 
 	return cause instanceof Error ? { errorName: cause.name } : {};

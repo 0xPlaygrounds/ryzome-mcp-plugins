@@ -62,11 +62,11 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 Notes:
 
 - Seal every secret in Railway: the bot token, and the Ryzome key or the token key. A sealed value reaches the service and cannot be read back in the dashboard or through the API. It is not copied when a service or an environment is duplicated, so a second service needs its secrets typed in again.
-- With `RAILWAY_RUN_UID=0` only the entrypoint runs as root, for the owner change. The bot runs as `node`. To check, read the first line of the deploy log, `starting`: its `uid` is 1000, the `node` user.
+- To check that the bot does not run as root, read the first line of the deploy log, `starting`: its `uid` is 1000, the `node` user.
 - If the host does not let the entrypoint change the owner or the user, the deploy fails. It does not fall back to root. The ways out are to run without a volume, where the records are lost on every redeploy, or to move the records to a database.
 - `DISCORD_RYZOME_DB_PATH` names a file in `/data` or in a directory under it, such as `/data/stories.sqlite`. Started as root, the entrypoint changes the owner of everything in that directory, so it refuses every other place, however the path is spelled.
 - A service with a volume has a short gap on every redeploy, because the old instance stops before the new one starts. Slash commands used in that gap fail and can be run again.
-- Wait for CI looks at every workflow that runs on the commit. A failed publish workflow therefore also holds a bot deploy back. "Deploy Latest Commit" in Railway's command palette deploys by hand.
+- Wait for CI looks at every workflow that runs on the commit. A failed publish workflow therefore also holds a bot deploy back.
 
 ## Sign in with Ryzome
 
@@ -100,7 +100,7 @@ The public address is part of the sign-in, and the host only hands one out after
 | --- | --- |
 | `setup_needed`, with `missing` naming variables | Setup mode. No command is registered, and every command is answered "This bot isn't set up yet." Only the names of the variables are logged. |
 | `commands_registered`, then `listening` | The bot is set up and serves its commands. |
-| `commands_not_registered` with the outcome `kept-running-for-removal-check` | Discord refused the command registration with 403 or 404, and the bot still holds this server's sign-in or story records. The deploy is healthy, every command is answered "This bot isn't set up yet", and the bot tries again once an hour. Check that the bot is still in the server and that the server ID is right. Before sign-in this was a failed deploy. |
+| `commands_not_registered` with the outcome `kept-running-for-removal-check` | Discord refused the command registration with 403 or 404, and the bot still holds this server's sign-in or story records. The deploy is healthy, every command is answered "This bot isn't set up yet", and the bot tries again once an hour. Check that the bot is still in the server and that the server ID is right. |
 | `startup_failed` | The start stopped, and `stage` names the step: a refused bot token, a bot token that belongs to another Discord application (`check-token`), or a refused registration with nothing stored. A malformed value, or both Ryzome credentials at once, stops the start with a message that names the variables. |
 
 ### Keeping the sign-in

@@ -1,5 +1,6 @@
+import type { DatabaseSync } from "node:sqlite";
 import { RyzomeClient } from "@ryzome-ai/ryzome-core";
-import { createAbsenceStore } from "./absence-store.js";
+import { type AbsenceStore, createAbsenceStore } from "./absence-store.js";
 import { createAskLibrary } from "./ask-library.js";
 import { askGuildCommands, signInGuildCommands } from "./commands.js";
 import type { BotConfig, Startup } from "./config.js";
@@ -30,7 +31,7 @@ import { createBotServer } from "./server.js";
 import type { AskAccess } from "./services.js";
 import { createSignatureVerifier, refuseEverySignature } from "./signature.js";
 import { createStoryLibrary, type RyzomeGateway } from "./story-library.js";
-import { openStoryStore } from "./story-store.js";
+import { createStoryStore, type StoryStore } from "./story-store.js";
 import { createTokenSeal } from "./token-seal.js";
 import { createUsageLimits } from "./usage-limits.js";
 
@@ -65,7 +66,6 @@ async function waitForSetup(
 ): Promise<RunningBot> {
 	const { logger } = settings;
 
-	// Names only. A variable's value never reaches a log line.
 	logger.error("setup_needed", { missing: startup.missing });
 
 	const server = createBotServer({
@@ -85,6 +85,105 @@ async function waitForSetup(
 	return { port, stop: (waitMs) => server.close(waitMs) };
 }
 
+interface Stores {
+	records: DatabaseSync;
+	stories: StoryStore;
+	absences: AbsenceStore;
+}
+
+/**
+ * The bot's way to Ryzome. There is a connection only when it signs in, and
+ * `/ask` only with a sign-in and a role set for it.
+ */
+interface RyzomeReach {
+	ryzome: RyzomeGateway;
+	connection?: RyzomeConnection;
+	ask?: AskAccess;
+}
+
+/**
+ * With an API key the gateway is the key's client. With sign-in it acts
+ * through the server's sign-in, which the connection keeps.
+ */
+function reachRyzome(
+	config: BotConfig,
+	stores: Stores,
+	settings: BotSettings,
+	stopped: AbortSignal,
+): RyzomeReach {
+	const { credential, askRoleId } = config;
+
+	if (credential.mode === "apiKey") {
+		// `/ask` needs the sign-in: a run is refused to an API key. With a key
+		// the setting changes nothing but this one line.
+		if (askRoleId !== undefined) {
+			settings.logger.info("ask_off", { outcome: "needs-sign-in" });
+		}
+
+		// Only this key is used. It is passed in API-key mode explicitly, so no
+		// other credential variable in the environment can take its place.
+		return {
+			ryzome: new RyzomeClient({
+				apiKey: credential.apiKey,
+				authMode: "apiKey",
+				apiUrl: config.ryzomeApiUrl,
+				appUrl: config.ryzomeAppUrl,
+			}),
+		};
+	}
+
+	const clientSettings = (accessToken: string) =>
+		({
+			accessToken,
+			authMode: "bearer",
+			apiUrl: config.ryzomeApiUrl,
+			appUrl: config.ryzomeAppUrl,
+		}) as const;
+
+	const clientFor = (accessToken: string) =>
+		new RyzomeClient(clientSettings(accessToken));
+
+	const connection = createRyzomeConnection({
+		grants: createGrantStore(stores.records),
+		seal: createTokenSeal(credential.tokenKey),
+		oauth: createRyzomeOAuth({
+			issuer: credential.issuer,
+			clientId: credential.clientId,
+			callbackUrl: credential.callbackUrl,
+			// With `/ask` on the bot asks for more, and a sign-in approved
+			// without it ends at the first hourly check.
+			scopes: askRoleId === undefined ? undefined : SCOPES_WITH_ASK,
+			fetch: settings.fetch,
+		}),
+		stories: stores.stories,
+		absences: stores.absences,
+		checkAccount: createAccountCheck(clientFor),
+		logger: settings.logger,
+	});
+
+	return {
+		ryzome: createSignedInGateway(config.guildId, connection, clientFor),
+		connection,
+		ask:
+			askRoleId === undefined
+				? undefined
+				: {
+						roleId: askRoleId,
+						library: createAskLibrary(
+							createSignedInAskGateway(
+								config.guildId,
+								connection,
+								(accessToken) => ({
+									conversations: clientFor(accessToken),
+									runs: createRunCalls(clientSettings(accessToken)),
+								}),
+							),
+							{ stopped, sleep: settings.sleep },
+						),
+					},
+	};
+}
+
 async function serve(
 	config: BotConfig,
 	settings: BotSettings,
@@ -92,23 +191,21 @@ async function serve(
 	const { logger } = settings;
 	const { credential, guildId } = config;
 
-	// `/ask` needs the sign-in: a run is refused to an API key. With a key the
-	// setting changes nothing but this one line.
-	const askRoleId = credential.mode === "signIn" ? config.askRoleId : undefined;
-	const askOn = askRoleId !== undefined;
-
-	if (config.askRoleId !== undefined && !askOn) {
-		logger.info("ask_off", { outcome: "needs-sign-in" });
-	}
-
 	/** Aborted when the bot stops, so no question keeps waiting for its run. */
 	const stopping = new AbortController();
 
 	settings.onStep?.("open-store");
 
-	const store = openStoryStore(config.databasePath);
 	const records = openRecords(config.databasePath);
+	const store = createStoryStore(records);
 	const absences = createAbsenceStore(records);
+
+	const { ryzome, connection, ask } = reachRyzome(
+		config,
+		{ records, stories: store, absences },
+		settings,
+		stopping.signal,
+	);
 
 	const discord = createDiscordApi({
 		applicationId: config.applicationId,
@@ -117,72 +214,13 @@ async function serve(
 		storyForumChannelId: config.storyForumChannelId,
 		commands:
 			credential.mode === "signIn"
-				? askOn
+				? ask
 					? askGuildCommands
 					: signInGuildCommands
 				: undefined,
 		fetch: settings.fetch,
 		sleep: settings.sleep,
 	});
-
-	let ryzome: RyzomeGateway;
-	let connection: RyzomeConnection | undefined;
-	let ask: AskAccess | undefined;
-
-	if (credential.mode === "apiKey") {
-		// Only this key is used. It is passed in API-key mode explicitly, so no
-		// other credential variable in the environment can take its place.
-		ryzome = new RyzomeClient({
-			apiKey: credential.apiKey,
-			authMode: "apiKey",
-			apiUrl: config.ryzomeApiUrl,
-			appUrl: config.ryzomeAppUrl,
-		});
-	} else {
-		const clientSettings = (accessToken: string) =>
-			({
-				accessToken,
-				authMode: "bearer",
-				apiUrl: config.ryzomeApiUrl,
-				appUrl: config.ryzomeAppUrl,
-			}) as const;
-
-		const clientFor = (accessToken: string) =>
-			new RyzomeClient(clientSettings(accessToken));
-
-		connection = createRyzomeConnection({
-			grants: createGrantStore(records),
-			seal: createTokenSeal(credential.tokenKey),
-			oauth: createRyzomeOAuth({
-				issuer: credential.issuer,
-				clientId: credential.clientId,
-				callbackUrl: credential.callbackUrl,
-				// With `/ask` on the bot asks for more, and a sign-in approved
-				// without it ends at the first hourly check.
-				scopes: askOn ? SCOPES_WITH_ASK : undefined,
-				fetch: settings.fetch,
-			}),
-			stories: store,
-			absences,
-			checkAccount: createAccountCheck(clientFor),
-			logger,
-		});
-
-		ryzome = createSignedInGateway(guildId, connection, clientFor);
-
-		if (askRoleId !== undefined) {
-			ask = {
-				roleId: askRoleId,
-				library: createAskLibrary(
-					createSignedInAskGateway(guildId, connection, (accessToken) => ({
-						conversations: clientFor(accessToken),
-						runs: createRunCalls(clientSettings(accessToken)),
-					})),
-					{ stopped: stopping.signal, sleep: settings.sleep },
-				),
-			};
-		}
-	}
 
 	const serveCommands = createInteractionRouter({
 		guildId,
@@ -254,9 +292,8 @@ async function serve(
 		return true;
 	};
 
-	// The token must be this application's own. With another application's
-	// token Discord would list that application's servers, and the hourly
-	// check would take this server's absence from them for a removal.
+	// The token must be this application's own, or the hourly check would
+	// read another application's servers.
 	settings.onStep?.("check-token");
 	await discord.confirmOwnToken();
 
@@ -300,13 +337,20 @@ async function serve(
 			});
 		}
 
-		await connection?.keepAlive(guildId).catch((cause: unknown) => {
+		try {
+			// A server marked missing gets no weekly refresh. Its sign-in is being
+			// cancelled, and a refresh would renew it for a server the bot has
+			// left. Nor does one whose note of an absence cannot be read.
+			if (absences.missingSince(guildId) !== undefined) return;
+
+			await connection?.keepAlive(guildId);
+		} catch (cause) {
 			logger.error("grant_refresh", {
 				outcome: "failed",
 				...describeFailure(cause),
 				guildId,
 			});
-		});
+		}
 	};
 
 	let lastRun = hourly();
@@ -325,7 +369,6 @@ async function serve(
 			await server.close(waitMs);
 			// A refresh under way is left to finish, so its new token is stored.
 			await lastRun;
-			store.close();
 			records.close();
 		},
 	};
