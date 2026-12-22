@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-	answerMessages,
-	failureMessage,
-	MAX_ANSWER_MESSAGES,
-	MESSAGE_MAX_LENGTH,
-} from "../ask-reply.js";
+import { answerMessages, failureMessage } from "../ask-reply.js";
+
+/** Discord's own limit for one message. */
+const MESSAGE_MAX_LENGTH = 2000;
 
 /** Made-up paragraphs of about 390 characters each, numbered so their order shows. */
 function paragraphs(count: number): string[] {
@@ -51,7 +49,7 @@ describe("answerMessages", () => {
 	it("posts at most four messages, and says so when the answer was cut", () => {
 		const messages = answerMessages(paragraphs(30).join("\n\n"));
 
-		expect(messages).toHaveLength(MAX_ANSWER_MESSAGES);
+		expect(messages).toHaveLength(4);
 
 		for (const message of messages) {
 			expect(message.length).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
@@ -70,7 +68,7 @@ describe("answerMessages", () => {
 
 		expect(fits).toEqual(["A made-up answer.\n\nA made-up footer."]);
 		expect(split.at(-1)?.endsWith(footer)).toBe(true);
-		expect(cut).toHaveLength(MAX_ANSWER_MESSAGES);
+		expect(cut).toHaveLength(4);
 		expect(cut.at(-1)).toMatch(/so it stops early\.\)\n\nA made-up footer\.$/);
 
 		for (const message of [...split, ...cut]) {

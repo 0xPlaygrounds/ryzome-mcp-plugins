@@ -5,9 +5,6 @@ import {
 	type AskSettings,
 	CONVERSATION_TITLE,
 	createAskLibrary,
-	RUN_POLL_INTERVAL_MS,
-	RUN_WAIT_LIMIT_MS,
-	RYZOME_CALL_LIMIT_MS,
 	RyzomeSlowError,
 } from "../ask-library.js";
 import { NotConnectedError } from "../connection.js";
@@ -161,7 +158,7 @@ describe("createAskLibrary", () => {
 		await ask({ sleep, now });
 
 		expect(ryzome.requestsTo("getRun")).toHaveLength(5);
-		expect(clock.now).toBe(5 * RUN_POLL_INTERVAL_MS);
+		expect(clock.now).toBe(5 * 2000);
 	});
 
 	it("stops waiting after ten minutes, cancels nothing and deletes the conversation", async () => {
@@ -172,10 +169,8 @@ describe("createAskLibrary", () => {
 		const report = await ask({ sleep, now });
 
 		expect(report.result).toEqual({ outcome: "failed", failure: "gave-up" });
-		expect(clock.now).toBe(RUN_WAIT_LIMIT_MS);
-		expect(ryzome.requestsTo("getRun")).toHaveLength(
-			RUN_WAIT_LIMIT_MS / RUN_POLL_INTERVAL_MS,
-		);
+		expect(clock.now).toBe(10 * 60_000);
+		expect(ryzome.requestsTo("getRun")).toHaveLength(300);
 		expect(ryzome.liveConversations()).toEqual([]);
 		// The run is left alone: nothing was sent to a route the fake does not
 		// have, such as the one that cancels a run.
@@ -365,7 +360,7 @@ describe("createAskLibrary, when Ryzome cannot be asked", () => {
 			stopped: new AbortController().signal,
 		}).ask({ bundleId: BUNDLE_ID, question: QUESTION });
 
-		await vi.advanceTimersByTimeAsync(RYZOME_CALL_LIMIT_MS - 1);
+		await vi.advanceTimersByTimeAsync(15_000 - 1);
 		expect(gateway.deleteConversations).not.toHaveBeenCalled();
 
 		await vi.advanceTimersByTimeAsync(1);

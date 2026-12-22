@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { handleAsk } from "../ask.js";
 import type { AskLibrary, AskReport } from "../ask-library.js";
-import { MESSAGE_MAX_LENGTH } from "../ask-reply.js";
 import { NotConnectedError, RyzomeUnreachableError } from "../connection.js";
 import { DiscordApiError } from "../discord-api.js";
 import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
@@ -21,6 +20,9 @@ import {
 } from "./support.js";
 
 const QUESTION = "What does the made-up report say about the budget?";
+
+/** Discord's own limit for one message. */
+const MESSAGE_MAX_LENGTH = 2000;
 
 const NOT_REMOVED =
 	"I couldn't delete the conversation this question left in Ryzome. It is in the account's conversations as \"Asked from Discord\".";
