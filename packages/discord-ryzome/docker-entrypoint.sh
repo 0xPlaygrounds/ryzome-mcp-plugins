@@ -4,15 +4,16 @@
 # the service starts. When it is started as any other user, start directly.
 set -eu
 
-data_dir="$(dirname "${DISCORD_RYZOME_DB_PATH:-/data/discord-ryzome.sqlite}")"
-
 if [ "$(id -u)" = "0" ]; then
-	# The owner change is recursive. Pointed at the root directory, at the
-	# service's own directory or at a relative path, it would hand the
-	# service's code to the node user, so those are refused.
-	case "$data_dir" in
-		/ | /repo | /repo/* | [!/]*)
-			echo "DISCORD_RYZOME_DB_PATH must name a file in a data directory of its own, such as /data" >&2
+	# The owner change is recursive and runs as root, so it is allowed in one
+	# place only: /data, where the volume is mounted, or a directory under it.
+	# The path is resolved first, so that no other spelling of it leads outside.
+	data_dir="$(realpath -m -- "$(dirname -- "${DISCORD_RYZOME_DB_PATH:-/data/discord-ryzome.sqlite}")")"
+
+	case "$data_dir/" in
+		/data/*) ;;
+		*)
+			echo "DISCORD_RYZOME_DB_PATH must name a file in /data or in a directory under it" >&2
 			exit 1
 			;;
 	esac
