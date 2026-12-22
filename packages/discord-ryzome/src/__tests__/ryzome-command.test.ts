@@ -222,6 +222,24 @@ describe("story commands in sign-in mode", () => {
 		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});
 
+	it("are counted once the sign-in gives a token, so a member's limit holds with sign-in too", async () => {
+		const { route, fixture, library } = signInServices();
+		const run = () => route(receivedCommand(storyNewCommand("city budget")));
+		const allowed = USAGE_LIMITS["story new"].member.uses;
+
+		await fixture.signIn();
+
+		for (let use = 1; use <= allowed; use += 1) {
+			await run().followUp?.();
+		}
+
+		const refused = run();
+
+		expect(contentOf(refused)).toContain("You've reached");
+		expect(refused.followUp).toBeUndefined();
+		expect(library.createStoryBundle).toHaveBeenCalledTimes(allowed);
+	});
+
 	it("are not counted while Ryzome's sign-in service cannot be reached, so retries don't use up the member's limit", async () => {
 		const { route, fixture, library } = signInServices();
 		const run = () => route(receivedCommand(storyNewCommand("city budget")));
