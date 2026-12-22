@@ -23,8 +23,8 @@ export function createSignedInGateway(
 		try {
 			return await use(client);
 		} catch (cause) {
-			// Ryzome no longer accepts this token, for example because the app was
-			// removed in Ryzome's settings. Dropping it makes the next command
+			// Ryzome no longer accepts this token, for example because the sign-in
+			// was cancelled on Ryzome's side. Dropping it makes the next command
 			// refresh, which settles whether the sign-in still stands.
 			if (cause instanceof RyzomeApiError && cause.status === 401) {
 				connection.forgetAccessToken(guildId);

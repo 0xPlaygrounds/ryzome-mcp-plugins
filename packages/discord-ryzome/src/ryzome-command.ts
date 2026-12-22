@@ -58,7 +58,7 @@ function disconnectMessage(outcome: RevokeOutcome): string {
 		case "revoked":
 			return `Ryzome is disconnected. ${removed} ${KEPT_IN_RYZOME}`;
 		case "not-confirmed":
-			return `${removed} Ryzome didn't confirm that the sign-in was cancelled. To be sure, the account's holder can remove this app in Ryzome's settings. ${KEPT_IN_RYZOME}`;
+			return `${removed} Ryzome didn't confirm that the sign-in was cancelled. The bot has deleted its own copy of it. To be sure it is cancelled, ask whoever runs this bot. ${KEPT_IN_RYZOME}`;
 		case "nothing-to-revoke":
 			return `Ryzome wasn't connected. I removed this server's story records from the bot. ${KEPT_IN_RYZOME}`;
 	}

@@ -128,7 +128,7 @@ The secrets are typed into the host by the account owner. Keep them, and all ser
 
 Ryzome's access tokens last minutes, so the bot trades its refresh token for new tokens as it goes, about four times an hour while the commands are in use and once a week when they are not. Ryzome replaces the refresh token on every trade, and a used one that is sent a second time ends the whole sign-in. So the bot runs one trade at a time, marks the sign-in in the file before the token leaves, stores the new token before it uses anything, and never sends a token twice. If the answer to a trade is lost, the sign-in is treated as ended and someone runs `/ryzome connect` again. The one exception is a request that provably never left the bot, because the host's name did not resolve or the connection was refused. That one is simply tried again at the next command. A sign-in found mid-trade when the bot starts is treated as ended too. So is one whose trade comes back with other permissions than the bot asked for, and the tokens from that trade are cancelled.
 
-A sign-in also ends when someone runs `/ryzome disconnect`, when the app is removed in Ryzome's own settings, and when the bot is removed from the server.
+A sign-in also ends when someone runs `/ryzome disconnect`, when Ryzome cancels it on its side, and when the bot is removed from the server. To end a sign-in, run `/ryzome disconnect`.
 
 ### When the bot is removed from its server
 
