@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DiscordApiError } from "../discord-api.js";
 import { handleStoryNew } from "../story-new.js";
+import { signInFixture } from "./sign-in-support.js";
 import {
 	BUNDLE_ID,
 	BUNDLE_URL,
@@ -11,6 +12,8 @@ import {
 	storyNewCommand,
 	testServices,
 } from "./support.js";
+
+type SignInFixture = ReturnType<typeof signInFixture>;
 
 function storyNew(
 	slug: string,
@@ -145,4 +148,54 @@ describe("/story new", () => {
 			),
 		);
 	});
+
+	it.each([
+		{
+			change: "Ryzome is disconnected",
+			make: (fixture: SignInFixture) => fixture.connection.disconnect(GUILD_ID),
+		},
+		{
+			change: "a new sign-in is stored",
+			make: (fixture: SignInFixture) => fixture.signIn(),
+		},
+	])(
+		"records nothing for a story whose post is confirmed after $change, and says so",
+		async ({ make }) => {
+			const { services, discord } = testServices();
+			const fixture = signInFixture();
+
+			await fixture.signIn();
+
+			let confirmPost = (_threadId: string) => {};
+
+			discord.createStoryPost.mockReturnValue(
+				new Promise((resolve) => {
+					confirmPost = resolve;
+				}),
+			);
+
+			const opened = storyNew("City budget", undefined, {
+				...services,
+				store: fixture.stories,
+				connection: fixture.connection,
+			}).followUp?.();
+
+			await vi.waitFor(() =>
+				expect(discord.createStoryPost).toHaveBeenCalled(),
+			);
+			await make(fixture);
+			confirmPost(NEW_THREAD_ID);
+			await opened;
+
+			// The story belongs to the sign-in that is gone. Recorded, it would
+			// decide which account may sign in for this server from now on.
+			expect(fixture.stories.newestBundleId(GUILD_ID)).toBeUndefined();
+			expect(discord.editReply).toHaveBeenCalledWith(
+				INTERACTION_TOKEN,
+				expect.stringMatching(
+					/disconnected or connected again.*are not linked.*Run \/story new again/,
+				),
+			);
+		},
+	);
 });

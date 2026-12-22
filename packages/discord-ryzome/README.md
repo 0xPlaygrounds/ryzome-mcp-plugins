@@ -74,6 +74,8 @@ These exist only when the bot signs in to Ryzome. `connect` and `disconnect` nee
 
 While the server has no working sign-in, `/story new` and `/save` answer "Ryzome is disconnected. Someone with Manage Server needs to run /ryzome connect."
 
+A story that `/story new` is still opening when Ryzome is disconnected or connected again is not recorded, so no story stays on record for a sign-in that is gone. The reply says so, and the member runs `/story new` again.
+
 Signing in again with the same Ryzome account keeps every story post working. A sign-in by an account that does not own the server's newest story bundle is refused, because every older post would stop working. Being able to read the bundle is not enough: an account it is only shared with is refused too. The working sign-in is left alone until the new one has passed this check. To move to another account, run `/ryzome disconnect` first.
 
 ## Configuration

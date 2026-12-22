@@ -31,6 +31,9 @@ import {
 
 const TOKEN_LIFE_MS = ACCESS_TOKEN_SECONDS * 1000;
 
+/** A second made-up bundle, for a story opened after the first. */
+const OTHER_BUNDLE_ID = "b".repeat(24);
+
 /** Everything SQLite keeps for the store, read as raw bytes. */
 function storedBytes(path: string): Buffer {
 	const folder = dirname(path);
@@ -310,6 +313,48 @@ describe("signing in", () => {
 		]);
 
 		// The earlier sign-in still stands.
+		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
+			"made-up-access-token-1",
+		);
+		expect(fixture.server.isLive("made-up-refresh-token-1")).toBe(true);
+	});
+
+	it("refuses a sign-in when a story is recorded while its account is being checked, and leaves the working one alone", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+		fixture.stories.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+		let answerCheck = (_answer: "same") => {};
+
+		fixture.checkAccount.mockReturnValueOnce(
+			new Promise((resolve) => {
+				answerCheck = resolve;
+			}),
+		);
+
+		const signedIn = fixture.signIn();
+
+		await vi.waitFor(() => expect(fixture.checkAccount).toHaveBeenCalled());
+
+		// A story opened under the working sign-in is recorded now. The check
+		// that is under way asked about the story before it.
+		fixture.stories.link({
+			guildId: GUILD_ID,
+			threadId: OTHER_THREAD_ID,
+			bundleId: OTHER_BUNDLE_ID,
+		});
+		answerCheck("same");
+
+		expect((await signedIn).outcome).toBe("unverified");
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-2",
+			"made-up-refresh-token-2",
+		]);
 		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
 			"made-up-access-token-1",
 		);

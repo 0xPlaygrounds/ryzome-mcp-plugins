@@ -89,6 +89,13 @@ export interface RyzomeConnection {
 	 * or `RyzomeUnreachableError`.
 	 */
 	accessToken(guildId: string): Promise<string>;
+	/**
+	 * A number that changes whenever a sign-in is stored for the server or the
+	 * server's records are deleted. Work that began under one sign-in compares
+	 * it before it records anything, so nothing is recorded for a sign-in that
+	 * has ended since.
+	 */
+	generation(guildId: string): number;
 	/** Drops the access token held in memory, after Ryzome refused it. */
 	forgetAccessToken(guildId: string): void;
 	/**
@@ -201,6 +208,12 @@ export function createRyzomeConnection(
 	const pending = settings.pending ?? createPendingSignIns(now);
 	const accessTokens = new Map<string, HeldAccessToken>();
 	const refreshes = new Map<string, Promise<string>>();
+	const generations = new Map<string, number>();
+
+	/** From here on, work that began under the earlier sign-in records nothing. */
+	const startGeneration = (guildId: string) => {
+		generations.set(guildId, (generations.get(guildId) ?? 0) + 1);
+	};
 
 	const hold = (guildId: string, issued: IssuedTokens) => {
 		accessTokens.set(guildId, {
@@ -457,6 +470,14 @@ export function createRyzomeConnection(
 
 		await settleRefresh(guildId);
 
+		// A story that was recorded while the account was being checked has not
+		// been checked itself. The person signs in again, and then it is.
+		if (stories.newestBundleId(guildId) !== bundleId) {
+			await discard(issued);
+
+			return report("unverified", guildId);
+		}
+
 		const earlier = grants.find(guildId);
 
 		// Only a token that is certainly unspent is sent for cancelling. A
@@ -481,6 +502,7 @@ export function createRyzomeConnection(
 			return report("storage-failed", guildId);
 		}
 
+		startGeneration(guildId);
 		hold(guildId, issued);
 
 		if (earlierToken !== undefined) {
@@ -515,6 +537,10 @@ export function createRyzomeConnection(
 
 				return refresh(guildId);
 			});
+		},
+
+		generation(guildId) {
+			return generations.get(guildId) ?? 0;
 		},
 
 		forgetAccessToken(guildId) {
@@ -578,6 +604,7 @@ export function createRyzomeConnection(
 
 				grants.remove(guildId);
 				stories.forgetGuild(guildId);
+				startGeneration(guildId);
 				absences.clear(guildId);
 				accessTokens.delete(guildId);
 				logger.info("disconnect", { outcome, guildId });

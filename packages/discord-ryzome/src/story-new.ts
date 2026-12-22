@@ -17,7 +17,15 @@ import { type BotServices, errorNote, finishPrivately } from "./services.js";
 /** A new story's post gets this forum tag when the forum has one by this name. */
 const FIRST_STATUS_TAG = "Pitched";
 
-type Step = "forum" | "bundle" | "post" | "record";
+type Step = "forum" | "bundle" | "post" | "record" | "sign-in";
+
+/** The server's sign-in ended or was replaced while a story was being opened. */
+class SignInChangedError extends Error {
+	constructor() {
+		super("The sign-in changed while the story was being opened");
+		this.name = "SignInChangedError";
+	}
+}
 
 interface StoryRequest {
 	guildId: string;
@@ -50,6 +58,8 @@ function failureMessage(step: Step, cause: unknown): string {
 			return `Discord didn't confirm the forum post${note}. An empty bundle was left in Ryzome, and a post may have been opened where /save won't work. Check that the bot can post in the story forum, then try again.`;
 		case "record":
 			return "The post and the bundle were created, but I couldn't link them, so /save won't work in that post. Run /story new again.";
+		case "sign-in":
+			return "Ryzome was disconnected or connected again while this story was being opened. The post and the bundle were created but are not linked, so /save won't work in that post. Run /story new again.";
 	}
 }
 
@@ -59,6 +69,9 @@ async function openStory(
 	services: BotServices,
 ): Promise<void> {
 	const started = Date.now();
+
+	// Which sign-in the story is opened under. Without sign-in there is none.
+	const generation = services.connection?.generation(story.guildId);
 	let step: Step = "forum";
 
 	try {
@@ -81,6 +94,16 @@ async function openStory(
 			content: `Story bundle in Ryzome: ${bundle.url}\nUse /save in this post to file a link or a file into it.`,
 			tagId,
 		});
+
+		// A disconnect that finished meanwhile has deleted this server's records,
+		// and a sign-in stored meanwhile may be another account's. The record is
+		// then left out: it would bring back a story of the sign-in that is gone.
+		// Nothing can change between this look and the record.
+		if (services.connection?.generation(story.guildId) !== generation) {
+			step = "sign-in";
+
+			throw new SignInChangedError();
+		}
 
 		step = "record";
 		services.store.link({
