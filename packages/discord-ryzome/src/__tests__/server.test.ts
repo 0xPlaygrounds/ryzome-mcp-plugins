@@ -8,7 +8,12 @@ import {
 } from "../interaction.js";
 import { createLogger } from "../log.js";
 import type { InteractionRouter } from "../router.js";
-import { type BotServer, createBotServer, MAX_BODY_BYTES } from "../server.js";
+import {
+	type BotServer,
+	type BotServerSettings,
+	createBotServer,
+	MAX_BODY_BYTES,
+} from "../server.js";
 import { createSignatureVerifier } from "../signature.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -46,7 +51,7 @@ const sockets: Socket[] = [];
 
 async function startServer(
 	route: () => CommandOutcome,
-	maxConnections?: number,
+	limits: Pick<BotServerSettings, "maxConnections" | "timeouts"> = {},
 ) {
 	const router = vi.fn<InteractionRouter>(() => route());
 
@@ -54,7 +59,7 @@ async function startServer(
 		verifySignature: createSignatureVerifier(publicKeyHex),
 		route: router,
 		logger: createLogger(() => {}),
-		maxConnections,
+		...limits,
 	});
 
 	const port = await running.listen(0);
@@ -264,7 +269,7 @@ describe("createBotServer", () => {
 	});
 
 	it("still knows a request ten minutes on, while its signature can still pass", async () => {
-		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 
 		const { router, url } = await startServer(() => privateMessage("done"));
 
@@ -282,14 +287,16 @@ describe("createBotServer", () => {
 
 		expect((await send()).status).toBe(200);
 
-		vi.setSystemTime(Date.now() + 599_000);
+		vi.advanceTimersByTime(599_000);
 
 		expect((await send()).status).toBe(409);
 		expect(router).toHaveBeenCalledOnce();
 	});
 
 	it("closes a connection that arrives once the connection limit is reached", async () => {
-		const { port } = await startServer(() => privateMessage("unused"), 2);
+		const { port } = await startServer(() => privateMessage("unused"), {
+			maxConnections: 2,
+		});
 
 		await holdConnection(port);
 		await holdConnection(port);
@@ -301,6 +308,32 @@ describe("createBotServer", () => {
 		);
 
 		expect(answer).toBe("");
+	});
+
+	it("closes a request that does not finish, wherever it stops, and keeps serving", async () => {
+		const { port, url } = await startServer(() => privateMessage("unused"), {
+			timeouts: { headersMs: 100, requestMs: 200, checkEveryMs: 20 },
+		});
+
+		// Without the limits each of these would hold its connection for a
+		// minute or more, and this test would run out of time.
+		const answers = await Promise.all([
+			// Connected, and nothing sent.
+			sendRaw(port),
+			// Headers that never end.
+			sendRaw(port, "POST /interactions HTTP/1.1\r\nHost: bot.example\r\n"),
+			// One byte of a body that declares ten.
+			sendRaw(
+				port,
+				"POST /interactions HTTP/1.1\r\nHost: bot.example\r\nContent-Length: 10\r\n\r\n{",
+			),
+		]);
+
+		for (const answer of answers) {
+			expect(answer).toMatch(/^HTTP\/1\.1 408 /);
+		}
+
+		expect((await fetch(`${url}/healthz`)).status).toBe(200);
 	});
 
 	it("replies while the slower work is still running, and waits for that work before it stops", async () => {

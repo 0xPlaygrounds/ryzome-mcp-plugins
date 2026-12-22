@@ -23,11 +23,30 @@ export const MAX_BODY_BYTES = 64 * 1024;
 
 /**
  * Discord and the host's health check open a handful of connections. The cap
- * bounds what requests that never finish can hold until they time out.
+ * bounds what requests that never finish can hold until they are closed:
+ * 500 bodies of 64 KiB are about 32 MB.
  */
-const MAX_CONNECTIONS = 100;
+const MAX_CONNECTIONS = 500;
 
-const REQUEST_TIMEOUT_MS = 10_000;
+/** When a request that does not finish is closed, so it cannot hold a connection. */
+export interface RequestTimeouts {
+	/** For the request's headers to arrive, counted from the connection. */
+	headersMs: number;
+	/** For the whole request, body included. */
+	requestMs: number;
+	/** How often unfinished requests are checked against the two limits. */
+	checkEveryMs: number;
+}
+
+/**
+ * Discord sends a whole request at once. Node checks unfinished requests only
+ * every 30 seconds unless told otherwise, so the check runs every second here.
+ */
+const REQUEST_TIMEOUTS: RequestTimeouts = {
+	headersMs: 5_000,
+	requestMs: 10_000,
+	checkEveryMs: 1_000,
+};
 
 /**
  * A signature is accepted while its timestamp is within the window on either
@@ -42,6 +61,7 @@ export interface BotServerSettings {
 	logger: Logger;
 	/** Connections served at once. Further ones are closed as they arrive. */
 	maxConnections?: number;
+	timeouts?: RequestTimeouts;
 }
 
 export interface BotServer {
@@ -106,6 +126,7 @@ function refuseBody(request: IncomingMessage, response: ServerResponse): void {
  */
 export function createBotServer(settings: BotServerSettings): BotServer {
 	const { verifySignature, route, logger } = settings;
+	const timeouts = settings.timeouts ?? REQUEST_TIMEOUTS;
 	const working = new Set<Promise<void>>();
 	const interactions = createReplayGuard(REMEMBER_INTERACTION_MS);
 
@@ -188,7 +209,10 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 			});
 	};
 
-	const server: Server = createServer((request, response) => {
+	const handleRequest = (
+		request: IncomingMessage,
+		response: ServerResponse,
+	) => {
 		const pathname = pathOf(request);
 
 		if (request.method === "GET" && pathname === "/healthz") {
@@ -208,9 +232,20 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 
 			if (!response.headersSent) sendStatus(response, 500);
 		});
-	});
+	};
 
-	server.requestTimeout = REQUEST_TIMEOUT_MS;
+	// Passed as options, the one documented way to set how often the check
+	// runs. A request limit set by itself would leave the header limit at
+	// Node's 60 seconds.
+	const server: Server = createServer(
+		{
+			headersTimeout: timeouts.headersMs,
+			requestTimeout: timeouts.requestMs,
+			connectionsCheckingInterval: timeouts.checkEveryMs,
+		},
+		handleRequest,
+	);
+
 	server.maxConnections = settings.maxConnections ?? MAX_CONNECTIONS;
 
 	return {
