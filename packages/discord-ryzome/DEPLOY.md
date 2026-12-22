@@ -112,26 +112,30 @@ The public address is part of the sign-in, and the host only hands one out after
 - A new bot token must be the same Discord application's. With another application's token the bot refuses to start, so that it cannot take the other application's server list for its own.
 - When it is told to stop, the bot finishes a sign-in or a token refresh that is under way first. The draining time in the table above covers it.
 
-### `/ask`, for test servers only
+### `/ask`, for one role only
 
-`/ask` is off unless the service has `DISCORD_RYZOME_ASK` set to `on`. Leave the variable out of every service whose Ryzome account holds real material. A run that `/ask` starts can read and edit everything in the connected account and can use the web, and the bot cannot narrow that. The README describes the command.
+`/ask` is off unless the service has `DISCORD_ASK_ROLE_ID` set. The variable holds the ID of the one role that may use the command. A run that `/ask` starts can read and edit everything in the connected account and can use the web, and the bot cannot narrow that. Text inside a saved file or link can steer the AI, and the role limit does not prevent that. The README describes the command and what follows from this. Leave the variable out until whoever answers for the account has heard that and agreed.
 
 | Need | Value |
 | --- | --- |
-| Variable `DISCORD_RYZOME_ASK` | `on`, on a test service only. Unset or `off` everywhere else. Any other value stops the start. |
+| Variable `DISCORD_ASK_ROLE_ID` | The ID of a role of its own. Unset keeps `/ask` off. A value that is not a role ID, or the ID of the Editors role, stops the start. |
+| The role in Discord | Held only by people who may see everything in the Ryzome account, because an answer can draw on any story. Only the server's admins should be able to hand it out. |
 | Sign-in app | Three more permissions than the three for documents and files: to read conversations, to write conversations and to run AI. Without them a sign-in with `/ask` on connects nothing. |
-| Ryzome account | One that holds only test material. Each question spends its AI credits. |
+| Ryzome account | One that holds nothing a run must not reach: no confidential sources, no interview notes, nothing private. Each question spends its AI credits. |
 
-Switching the variable on or off ends the server's sign-in, because the bot then asks for other permissions than the sign-in has. So the order is:
+Setting or removing the variable ends the server's sign-in, because the bot then asks for other permissions than the sign-in has. Changing it from one role to another does not. So the order is:
 
-1. In Ryzome, allow the three permissions on the sign-in app. Expect the app's sign-ins to end when its permissions are saved.
-2. Set `DISCORD_RYZOME_ASK` to `on` and deploy.
+1. In Ryzome, allow the three permissions on the sign-in app, before anyone connects. Expect the app's sign-ins to end when its permissions are saved, so saving them later means everyone connects again.
+2. Set `DISCORD_ASK_ROLE_ID` and deploy.
 3. Read the log. Its lines are the ones in the table above, and none of them says whether `/ask` is on. One more line can appear: `ask_off` with the outcome `needs-sign-in`. It means the service has an API key, and `/ask` is not registered.
 4. Someone with Manage Server runs `/ryzome connect`. `/ryzome status` then lists `/ask` among the commands that are on, with its warning. That line of `/ryzome status` is also how to check that `/ask` is off on any other service.
+5. A member with the role asks one question in a story post. A member without it gets "Only the chief editor can use /ask.", and the log has `interaction_refused` with the outcome `not-a-chief-editor`.
 
-To switch it off, remove the variable, deploy, and run `/ryzome connect` again.
+Each `ask` line in the log carries `runId` once a run was started. It is Ryzome's ID for that run, and the way to find the run there later.
 
-When the earlier sign-in is ended this way, the log has `grant_refresh` with the outcome `broken` and the stage `other-permissions`. If the stage reads `other-permissions:cancel-not-confirmed`, Ryzome did not confirm the cancel. The bot no longer uses that sign-in, but it may still be valid at Ryzome, with the permissions it was approved under. Ending it there is then a step on Ryzome's side, for whoever administers the sign-in app.
+To stop one person, take the role away in Discord. That works at once. To switch `/ask` off, remove the variable and deploy, and untick the three permissions on the sign-in app. Either step ends the sign-in, so someone runs `/ryzome connect` again.
+
+When the earlier sign-in is ended this way, the log has `grant_refresh` with the outcome `broken` and the stage `other-permissions`. If the stage reads `other-permissions:cancel-not-confirmed`, Ryzome did not confirm the cancel. The bot no longer uses that sign-in, but it may still be valid at Ryzome, with the permissions it was approved under. Ending it there is then a step on Ryzome's side, for whoever administers the sign-in app. Unticking the three permissions there is expected to end it.
 
 When the service is told to stop, a question that is still waiting is told that the bot is restarting. Its run is not cancelled and may go on in Ryzome. So the bot leaves the run's conversation in the account, titled "Asked from Discord", and logs `ask` with the outcome `conversation-kept`. Every deploy is such a stop. A question whose run was not started yet starts none.
 
