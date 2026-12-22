@@ -7,7 +7,7 @@ import {
 	createAskLibrary,
 	RyzomeSlowError,
 } from "../ask-library.js";
-import { NotConnectedError } from "../connection.js";
+import { NotConnectedError, RyzomeUnreachableError } from "../connection.js";
 import { RyzomeRunError } from "../ryzome-runs.js";
 import {
 	ACCESS_TOKEN,
@@ -66,7 +66,7 @@ describe("createAskLibrary", () => {
 
 		expect(report).toEqual({
 			result: { outcome: "answered", answer: "A made-up answer." },
-			notRemoved: undefined,
+			conversation: { state: "removed" },
 		});
 
 		const [created] = ryzome.requestsTo("createConversation");
@@ -161,17 +161,21 @@ describe("createAskLibrary", () => {
 		expect(clock.now).toBe(5 * 2000);
 	});
 
-	it("stops waiting after ten minutes, cancels nothing and deletes the conversation", async () => {
+	it("stops waiting after ten minutes, cancels nothing and keeps the conversation of the run that goes on", async () => {
 		const { clock, sleep, now } = steppedClock();
 
 		ryzome.behaviour.looksUntilEnd = Number.POSITIVE_INFINITY;
 
 		const report = await ask({ sleep, now });
 
-		expect(report.result).toEqual({ outcome: "failed", failure: "gave-up" });
+		expect(report).toEqual({
+			result: { outcome: "failed", failure: "gave-up" },
+			conversation: { state: "kept" },
+		});
 		expect(clock.now).toBe(10 * 60_000);
 		expect(ryzome.requestsTo("getRun")).toHaveLength(300);
-		expect(ryzome.liveConversations()).toEqual([]);
+		expect(ryzome.requestsTo("deleteConversations")).toEqual([]);
+		expect(ryzome.liveConversations()).toHaveLength(1);
 		// The run is left alone: nothing was sent to a route the fake does not
 		// have, such as the one that cancels a run.
 		expect(ryzome.strays).toEqual([]);
@@ -199,12 +203,12 @@ describe("createAskLibrary", () => {
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
-	it("reports a run that was cancelled in Ryzome", async () => {
+	it("reports a run that was cancelled in Ryzome, and deletes its conversation", async () => {
 		ryzome.behaviour.ending = { status: "Cancelled" };
 
-		expect((await ask()).result).toEqual({
-			outcome: "failed",
-			failure: "run-cancelled",
+		expect(await ask()).toEqual({
+			result: { outcome: "failed", failure: "run-cancelled" },
+			conversation: { state: "removed" },
 		});
 	});
 
@@ -232,29 +236,121 @@ describe("createAskLibrary", () => {
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
-	it("keeps waiting when one look at the run fails", async () => {
+	it.each([502, 429, 408, "lost"] as const)(
+		"keeps waiting when one look at the run fails (%s)",
+		async (failure) => {
+			ryzome.behaviour.looksUntilEnd = 1;
+			ryzome.failNext("getRun", failure);
+
+			const report = await ask();
+
+			expect(report.result).toMatchObject({ outcome: "answered" });
+			expect(ryzome.requestsTo("getRun")).toHaveLength(2);
+		},
+	);
+
+	it("keeps waiting when a look finds Ryzome's sign-in service unreachable", async () => {
 		ryzome.behaviour.looksUntilEnd = 1;
-		ryzome.failNext("getRun", 502);
 
-		const report = await ask();
+		const real = askGateway();
 
-		expect(report.result).toMatchObject({ outcome: "answered" });
-		expect(ryzome.requestsTo("getRun")).toHaveLength(2);
+		const getRun = vi
+			.fn<AskGateway["getRun"]>()
+			.mockRejectedValueOnce(new RyzomeUnreachableError())
+			.mockImplementation((...input) => real.getRun(...input));
+
+		const { sleep, now } = steppedClock();
+
+		const report = await createAskLibrary(
+			{ ...real, getRun },
+			{ stopped: new AbortController().signal, sleep, now },
+		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
+
+		expect(report).toEqual({
+			result: { outcome: "answered", answer: "A made-up answer." },
+			conversation: { state: "removed" },
+		});
+		expect(getRun).toHaveBeenCalledTimes(2);
 	});
 
-	it("ends the wait when Ryzome refuses a look at the run", async () => {
+	it("keeps waiting when a look at the run gets no answer in 15 seconds", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		ryzome.behaviour.looksUntilEnd = 1;
+
+		const real = askGateway();
+
+		const getRun = vi
+			.fn<AskGateway["getRun"]>()
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockImplementation((...input) => real.getRun(...input));
+
+		const { sleep, now } = steppedClock();
+
+		const report = createAskLibrary(
+			{ ...real, getRun },
+			{ stopped: new AbortController().signal, sleep, now },
+		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
+
+		await vi.waitFor(() => expect(getRun).toHaveBeenCalledTimes(1));
+		await vi.advanceTimersByTimeAsync(15_000);
+
+		expect((await report).result).toMatchObject({ outcome: "answered" });
+		expect(getRun).toHaveBeenCalledTimes(2);
+	});
+
+	it("ends the wait when Ryzome refuses a look at the run, and keeps the conversation", async () => {
 		ryzome.failNext("getRun", 403);
 
-		const { result } = await ask();
+		const { result, conversation } = await ask();
 
 		expect(result.outcome === "error" && result.cause).toBeInstanceOf(
 			RyzomeRunError,
 		);
+		expect(conversation).toEqual({ state: "kept" });
 		expect(ryzome.requestsTo("getRun")).toHaveLength(1);
+		expect(ryzome.requestsTo("deleteConversations")).toEqual([]);
+		expect(ryzome.liveConversations()).toHaveLength(1);
+	});
+
+	it.each(["lost", 500, 408] as const)(
+		"keeps the conversation when it cannot tell whether the run was started (%s)",
+		async (failure) => {
+			ryzome.failNext("startRun", failure);
+
+			const { result, conversation } = await ask();
+
+			expect(result.outcome === "error" && result.cause).toBeInstanceOf(
+				RyzomeRunError,
+			);
+			expect(conversation).toEqual({ state: "kept" });
+			expect(ryzome.requestsTo("getRun")).toEqual([]);
+			expect(ryzome.requestsTo("deleteConversations")).toEqual([]);
+		},
+	);
+
+	it("starts no run when it is told to stop while the question is being added, and deletes the conversation", async () => {
+		const stopping = new AbortController();
+
+		// The stop arrives while Ryzome answers the question's own call.
+		vi.stubGlobal("fetch", (async (input, init) => {
+			const response = await ryzome.fetch(input, init);
+
+			if (ryzome.requestsTo("addMessage").length === 1) stopping.abort();
+
+			return response;
+		}) satisfies typeof fetch);
+
+		const report = await ask({ stopped: stopping.signal });
+
+		expect(report).toEqual({
+			result: { outcome: "failed", failure: "not-started" },
+			conversation: { state: "removed" },
+		});
+		expect(ryzome.requestsTo("startRun")).toEqual([]);
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
-	it("stops waiting at once when the bot shuts down, and still deletes the conversation", async () => {
+	it("stops waiting at once when the bot shuts down, and keeps the conversation of the run that goes on", async () => {
 		const stopping = new AbortController();
 		const { now } = steppedClock();
 
@@ -272,12 +368,13 @@ describe("createAskLibrary", () => {
 		);
 		stopping.abort();
 
-		expect((await report).result).toEqual({
-			outcome: "failed",
-			failure: "stopping",
+		expect(await report).toEqual({
+			result: { outcome: "failed", failure: "stopping" },
+			conversation: { state: "kept" },
 		});
 		expect(ryzome.requestsTo("getRun")).toEqual([]);
-		expect(ryzome.liveConversations()).toEqual([]);
+		expect(ryzome.requestsTo("deleteConversations")).toEqual([]);
+		expect(ryzome.liveConversations()).toHaveLength(1);
 	});
 
 	it("deletes the conversation when the answer to its creation was lost", async () => {
@@ -292,15 +389,27 @@ describe("createAskLibrary", () => {
 		expect(ryzome.requestsTo("addMessage")).toEqual([]);
 		expect(ryzome.everyConversationId()).toHaveLength(1);
 		expect(ryzome.liveConversations()).toEqual([]);
-		expect(report.notRemoved).toBeUndefined();
+		expect(report.conversation).toEqual({ state: "removed" });
 	});
 
-	it("deletes the conversation when a later call fails", async () => {
+	it("deletes the conversation when the question could not be added", async () => {
+		ryzome.failNext("addMessage", 500);
+
+		const report = await ask();
+
+		expect(report.result).toMatchObject({ outcome: "error" });
+		expect(report.conversation).toEqual({ state: "removed" });
+		expect(ryzome.requestsTo("startRun")).toEqual([]);
+		expect(ryzome.liveConversations()).toEqual([]);
+	});
+
+	it("deletes the conversation when the run has ended and the answer cannot be read", async () => {
 		ryzome.failNext("listMessages", 500);
 
 		const report = await ask();
 
 		expect(report.result).toMatchObject({ outcome: "error" });
+		expect(report.conversation).toEqual({ state: "removed" });
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
@@ -310,10 +419,27 @@ describe("createAskLibrary", () => {
 		const report = await ask();
 
 		expect(report.result).toMatchObject({ outcome: "answered" });
-		expect(report.notRemoved?.cause).toBeInstanceOf(RyzomeApiError);
+		expect(report.conversation).toEqual({
+			state: "not-removed",
+			cause: expect.any(RyzomeApiError),
+		});
 		expect(ryzome.liveConversations()).toEqual([
 			{ id: ryzome.everyConversationId()[0], title: CONVERSATION_TITLE },
 		]);
+	});
+
+	it("says so when Ryzome answers that it deleted nothing", async () => {
+		const { sleep, now } = steppedClock();
+
+		const report = await createAskLibrary(
+			{ ...askGateway(), deleteConversations: async () => false },
+			{ stopped: new AbortController().signal, sleep, now },
+		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
+
+		expect(report).toEqual({
+			result: { outcome: "answered", answer: "A made-up answer." },
+			conversation: { state: "not-removed", cause: undefined },
+		});
 	});
 });
 
@@ -344,9 +470,30 @@ describe("createAskLibrary, when Ryzome cannot be asked", () => {
 		expect(
 			report.result.outcome === "error" && report.result.cause,
 		).toBeInstanceOf(NotConnectedError);
-		expect(report.notRemoved).toBeUndefined();
+		expect(report.conversation).toEqual({ state: "removed" });
 		expect(gateway.deleteConversations).not.toHaveBeenCalled();
 		expect(gateway.addConversationMessage).not.toHaveBeenCalled();
+	});
+
+	it("deletes the conversation when the sign-in ended before the run could be started", async () => {
+		const real = askGateway();
+
+		const report = await createAskLibrary(
+			{
+				...real,
+				startRun: vi
+					.fn<AskGateway["startRun"]>()
+					.mockRejectedValue(new NotConnectedError()),
+			},
+			{ stopped: new AbortController().signal },
+		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
+
+		// Nothing was sent to start a run, so none can be going.
+		expect(
+			report.result.outcome === "error" && report.result.cause,
+		).toBeInstanceOf(NotConnectedError);
+		expect(report.conversation).toEqual({ state: "removed" });
+		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
 	it("gives up on a call that Ryzome does not answer in 15 seconds, and still tries to delete", async () => {

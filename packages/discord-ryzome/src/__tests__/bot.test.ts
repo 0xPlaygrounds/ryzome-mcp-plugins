@@ -760,7 +760,7 @@ describe("startBot and /ask", () => {
 		expect(ryzome.requests).toEqual([]);
 	});
 
-	it("when it stops while a question waits, says so, deletes the conversation and does not wait for the run", async () => {
+	it("when it stops while a question waits, says so, keeps the conversation of the run that goes on and does not wait for it", async () => {
 		const { env, ryzome, answer, posted } = await installWithAsk();
 
 		ryzome.behaviour.looksUntilEnd = Number.POSITIVE_INFINITY;
@@ -785,12 +785,15 @@ describe("startBot and /ask", () => {
 				method: "PATCH",
 				body: {
 					content:
-						"The bot is restarting, so I stopped waiting for the answer. I can't cancel the run from here. It may still finish in Ryzome and use credits. Ask again in a minute.",
+						"The bot is restarting, so I stopped waiting for the answer. I can't cancel the run from here. It may still finish in Ryzome and use credits. Ask again in a minute.\nI left this question's conversation in Ryzome, because its run may still be going there. It is in the account's conversations as \"Asked from Discord\".",
 					allowed_mentions: { parse: [] },
 				},
 			}),
 		]);
-		expect(ryzome.liveConversations()).toEqual([]);
+		expect(ryzome.requestsTo("deleteConversations")).toEqual([]);
+		expect(ryzome.liveConversations()).toEqual([
+			{ id: ryzome.everyConversationId()[0], title: "Asked from Discord" },
+		]);
 		expect(ryzome.strays).toEqual([]);
 	});
 });

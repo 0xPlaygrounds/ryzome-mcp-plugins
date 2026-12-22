@@ -675,6 +675,41 @@ describe("a copy that asks for other permissions", () => {
 		expect(earlier.server.revoked).toEqual(["made-up-refresh-token-1"]);
 	});
 
+	it("says in the log when Ryzome did not confirm the cancel of such a sign-in, and stops using it all the same", async () => {
+		const earlier = signInFixture();
+
+		await earlier.signIn();
+
+		const restarted = signInFixture({
+			path: earlier.path,
+			server: earlier.server,
+			scopes: SCOPES_WITH_ASK,
+		});
+
+		earlier.server.failNext(500);
+		await restarted.connection.keepAlive(GUILD_ID);
+
+		// Still valid at Ryzome, and never sent again from here.
+		expect(earlier.server.isLive("made-up-refresh-token-1")).toBe(true);
+		expect(restarted.connection.status(GUILD_ID)).toEqual({
+			state: "broken",
+		});
+		await expect(
+			restarted.connection.accessToken(GUILD_ID),
+		).rejects.toBeInstanceOf(NotConnectedError);
+		expect(earlier.server.requestsTo("token", "refresh_token")).toEqual([]);
+		expect(earlier.server.requestsTo("revoke")).toHaveLength(1);
+		expect(restarted.logLines.map((line) => JSON.parse(line))).toContainEqual(
+			expect.objectContaining({
+				event: "grant_refresh",
+				level: "error",
+				outcome: "broken",
+				stage: "other-permissions:cancel-not-confirmed",
+				status: 500,
+			}),
+		);
+	});
+
 	it("leaves a sign-in with exactly its permissions alone at the hourly check", async () => {
 		const earlier = signInFixture({ scopes: SCOPES_WITH_ASK });
 

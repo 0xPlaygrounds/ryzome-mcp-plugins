@@ -27,6 +27,11 @@ const MESSAGE_MAX_LENGTH = 2000;
 const NOT_REMOVED =
 	"I couldn't delete the conversation this question left in Ryzome. It is in the account's conversations as \"Asked from Discord\".";
 
+const KEPT =
+	"I left this question's conversation in Ryzome, because its run may still be going there. It is in the account's conversations as \"Asked from Discord\".";
+
+const REMOVED = { state: "removed" } as const;
+
 function askCommand(question: string): CommandPayload {
 	return {
 		name: "ask",
@@ -35,7 +40,7 @@ function askCommand(question: string): CommandPayload {
 }
 
 function answered(answer: string): AskReport {
-	return { result: { outcome: "answered", answer } };
+	return { result: { outcome: "answered", answer }, conversation: REMOVED };
 }
 
 /** The bot's services with one story post on record, and a Ryzome side the test answers for. */
@@ -217,15 +222,16 @@ describe("/ask", () => {
 				"The Ryzome account has no AI credits left, so the question wasn't answered.",
 		},
 		{
-			failure: "gave-up",
+			failure: "not-started",
 			message:
-				"Ryzome's AI hadn't finished after 10 minutes, so I stopped waiting. I can't cancel its run from here. It may still finish in Ryzome and use credits.",
+				"The bot is restarting, so I didn't put the question to Ryzome's AI. Ask again in a minute.",
 		},
 	] as const)(
 		"says why there is no answer ($failure)",
 		async ({ failure, message }) => {
 			const { run, discord } = askServices({
 				result: { outcome: "failed", failure },
+				conversation: REMOVED,
 			});
 
 			await run().followUp?.();
@@ -256,6 +262,7 @@ describe("/ask", () => {
 	])("reports a call that failed ($cause.name)", async ({ cause, message }) => {
 		const { run, discord, logLines } = askServices({
 			result: { outcome: "error", cause },
+			conversation: REMOVED,
 		});
 
 		await run().followUp?.();
@@ -267,17 +274,76 @@ describe("/ask", () => {
 		expect(logLines.join("\n")).not.toContain("made-up words");
 	});
 
+	it.each([
+		{
+			result: { outcome: "failed", failure: "gave-up" },
+			message:
+				"Ryzome's AI hadn't finished after 10 minutes, so I stopped waiting. I can't cancel its run from here. It may still finish in Ryzome and use credits.",
+		},
+		{
+			result: { outcome: "failed", failure: "stopping" },
+			message:
+				"The bot is restarting, so I stopped waiting for the answer. I can't cancel the run from here. It may still finish in Ryzome and use credits. Ask again in a minute.",
+		},
+		{
+			result: { outcome: "error", cause: new RyzomeRunError("getRun", 403) },
+			message: "Ryzome didn't answer the question (error 403). Try again.",
+		},
+	] as const)(
+		"says where the conversation is when a run may still be going ($result.outcome)",
+		async ({ result, message }) => {
+			const { run, discord, logLines } = askServices({
+				result,
+				conversation: { state: "kept" },
+			});
+
+			await run().followUp?.();
+
+			expect(discord.editReply).toHaveBeenCalledExactlyOnceWith(
+				INTERACTION_TOKEN,
+				`${message}\n${KEPT}`,
+			);
+			expect(logLines.map((line) => JSON.parse(line))).toContainEqual(
+				expect.objectContaining({
+					event: "ask",
+					level: "info",
+					outcome: "conversation-kept",
+					guildId: GUILD_ID,
+					threadId: STORY_THREAD_ID,
+				}),
+			);
+		},
+	);
+
+	it("says nothing about the conversation when it was deleted", async () => {
+		const { run, discord, logLines } = askServices({
+			result: { outcome: "failed", failure: "run-failed" },
+			conversation: REMOVED,
+		});
+
+		await run().followUp?.();
+
+		expect(discord.editReply).toHaveBeenCalledExactlyOnceWith(
+			INTERACTION_TOKEN,
+			"Ryzome's AI failed on that question. Try again.",
+		);
+		expect(logLines.join("\n")).not.toContain("conversation-");
+	});
+
 	it("tells the person when the conversation could not be deleted, after an answer and after a failure", async () => {
-		const notRemoved = { cause: new RyzomeRunError("getRun", 500) };
+		const conversation = {
+			state: "not-removed",
+			cause: new RyzomeRunError("getRun", 500),
+		} as const;
 
 		const withAnswer = askServices({
 			...answered("A made-up answer."),
-			notRemoved,
+			conversation,
 		});
 
 		const withFailure = askServices({
 			result: { outcome: "failed", failure: "run-failed" },
-			notRemoved,
+			conversation,
 		});
 
 		await withAnswer.run().followUp?.();

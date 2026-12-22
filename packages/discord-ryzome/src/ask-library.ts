@@ -64,7 +64,8 @@ export class RyzomeSlowError extends Error {
  *
  * - `bundle-not-attached`: Ryzome did not attach the story's bundle, so no run was started.
  * - `gave-up`: the run was still going when the bot's wait ended.
- * - `stopping`: the bot is shutting down.
+ * - `not-started`: the bot was told to stop before it had started a run, so it started none.
+ * - `stopping`: the bot was told to stop while the run was going.
  */
 export type AskFailure =
 	| "bundle-not-attached"
@@ -78,6 +79,7 @@ export type AskFailure =
 	| "run-cancelled"
 	| "no-answer"
 	| "gave-up"
+	| "not-started"
 	| "stopping";
 
 export type AskResult =
@@ -91,15 +93,28 @@ export interface AskRequest {
 	question: string;
 }
 
-/** Why the conversation of a question may still be in the Ryzome account. */
-export interface FailedRemoval {
-	cause: unknown;
-}
+/**
+ * What became of the conversation a question was asked in.
+ *
+ * - `removed`: Ryzome accepted the delete, or nothing was ever sent.
+ * - `kept`: a run may still be going in it, so the bot left it where whoever
+ *   holds the account can see that run.
+ * - `not-removed`: the delete failed. `cause` is why, when Ryzome gave a reason.
+ */
+export type ConversationFate =
+	| { state: "removed" }
+	| { state: "kept" }
+	| { state: "not-removed"; cause: unknown };
 
 export interface AskReport {
 	result: AskResult;
-	/** Set when the bot could not delete the conversation it asked in. */
-	notRemoved?: FailedRemoval;
+	conversation: ConversationFate;
+}
+
+/** A question's result, and whether a run it started may still be going. */
+interface Asked {
+	result: AskResult;
+	runMayBeGoing: boolean;
 }
 
 export interface AskLibrary {
@@ -149,6 +164,26 @@ function mayPass(cause: unknown): boolean {
 	const { status } = cause;
 
 	return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+/**
+ * Whether a failed start certainly started no run: the bot had no access
+ * token to send, or Ryzome refused the request. A lost or slow answer, and
+ * trouble on Ryzome's side, can follow a run that did start.
+ */
+function startedNoRun(cause: unknown): boolean {
+	if (
+		cause instanceof NotConnectedError ||
+		cause instanceof RyzomeUnreachableError
+	) {
+		return true;
+	}
+
+	if (!(cause instanceof RyzomeRunError)) return false;
+
+	const { status } = cause;
+
+	return status >= 400 && status < 500 && status !== 408;
 }
 
 function failureOf(kind: RunFailureKind | undefined): AskFailure {
@@ -205,10 +240,15 @@ function answerText(
  * The bundle is attached as context. That does not hold the run to it: a run
  * acts with every permission of the sign-in.
  *
+ * A run cannot be cancelled from here: one the bot stops waiting for goes on
+ * at Ryzome. So the conversation is deleted only when no run can be going in
+ * it: none was started, or the bot saw it end. In every other case the
+ * conversation stays, because it is where the account's holder can see what
+ * the run does.
+ *
  * No call is retried, apart from the looks at a run. The bot makes the
  * conversation's ID itself, so it can delete the conversation also when the
- * answer to the create call was lost. A run cannot be cancelled from here:
- * one the bot stops waiting for goes on at Ryzome.
+ * answer to the create call was lost.
  */
 export function createAskLibrary(
 	ryzome: AskGateway,
@@ -254,77 +294,127 @@ export function createAskLibrary(
 	const askIn = async (
 		conversationId: string,
 		request: AskRequest,
-	): Promise<AskResult> => {
-		const asked = await withinLimit(
-			ryzome.addConversationMessage(conversationId, {
-				content: {
-					_type: "user",
-					content: [{ _type: "text", text: request.question }],
-				},
-				context: [request.bundleId],
-			}),
-		);
+	): Promise<Asked> => {
+		let messageId: string;
 
-		// Ryzome leaves out an attachment the account cannot read, and says
-		// nothing. Only its own answer shows whether the bundle is attached.
-		const attached = asked.richContext.some(
-			(item) => item._type === "document" && item.id === request.bundleId,
-		);
+		// Until the run is started, nothing here can leave one going.
+		try {
+			const asked = await withinLimit(
+				ryzome.addConversationMessage(conversationId, {
+					content: {
+						_type: "user",
+						content: [{ _type: "text", text: request.question }],
+					},
+					context: [request.bundleId],
+				}),
+			);
 
-		if (!attached) return { outcome: "failed", failure: "bundle-not-attached" };
+			// Ryzome leaves out an attachment the account cannot read, and says
+			// nothing. Only its own answer shows whether the bundle is attached.
+			const attached = asked.richContext.some(
+				(item) => item._type === "document" && item.id === request.bundleId,
+			);
+
+			if (!attached) {
+				return {
+					result: { outcome: "failed", failure: "bundle-not-attached" },
+					runMayBeGoing: false,
+				};
+			}
+
+			messageId = asked._id.$oid;
+		} catch (cause) {
+			return { result: { outcome: "error", cause }, runMayBeGoing: false };
+		}
+
+		// Told to stop while the question was being added: nobody would wait
+		// for a run started now, and it would spend credits all the same.
+		if (stopped.aborted) {
+			return {
+				result: { outcome: "failed", failure: "not-started" },
+				runMayBeGoing: false,
+			};
+		}
 
 		let started: RunView;
 
 		try {
-			started = await withinLimit(
-				ryzome.startRun(conversationId, asked._id.$oid),
-			);
+			started = await withinLimit(ryzome.startRun(conversationId, messageId));
 		} catch (cause) {
 			if (
 				cause instanceof RyzomeRunError &&
 				cause.refusal === "credits_exhausted"
 			) {
-				return { outcome: "failed", failure: "credits" };
+				return {
+					result: { outcome: "failed", failure: "credits" },
+					runMayBeGoing: false,
+				};
 			}
 
-			throw cause;
+			return {
+				result: { outcome: "error", cause },
+				runMayBeGoing: !startedNoRun(cause),
+			};
 		}
 
-		const ended = await waitForRun(started);
+		let ended: RunView | "gave-up" | "stopping";
+
+		// A run is going from here on, until the bot sees it end.
+		try {
+			ended = await waitForRun(started);
+		} catch (cause) {
+			return { result: { outcome: "error", cause }, runMayBeGoing: true };
+		}
 
 		if (ended === "gave-up" || ended === "stopping") {
-			return { outcome: "failed", failure: ended };
+			return {
+				result: { outcome: "failed", failure: ended },
+				runMayBeGoing: true,
+			};
 		}
 
 		if (ended.status === "cancelled") {
-			return { outcome: "failed", failure: "run-cancelled" };
+			return {
+				result: { outcome: "failed", failure: "run-cancelled" },
+				runMayBeGoing: false,
+			};
 		}
 
 		if (ended.status === "failed") {
-			return { outcome: "failed", failure: failureOf(ended.failureKind) };
+			return {
+				result: { outcome: "failed", failure: failureOf(ended.failureKind) },
+				runMayBeGoing: false,
+			};
 		}
 
-		const answer = answerText(
-			await withinLimit(ryzome.listConversationMessages(conversationId)),
-			ended.resultMessageId,
-		);
+		try {
+			const answer = answerText(
+				await withinLimit(ryzome.listConversationMessages(conversationId)),
+				ended.resultMessageId,
+			);
 
-		return answer
-			? { outcome: "answered", answer }
-			: { outcome: "failed", failure: "no-answer" };
+			return {
+				result: answer
+					? { outcome: "answered", answer }
+					: { outcome: "failed", failure: "no-answer" },
+				runMayBeGoing: false,
+			};
+		} catch (cause) {
+			return { result: { outcome: "error", cause }, runMayBeGoing: false };
+		}
 	};
 
-	const remove = async (
-		conversationId: string,
-	): Promise<FailedRemoval | undefined> => {
+	const remove = async (conversationId: string): Promise<ConversationFate> => {
 		try {
 			const removed = await withinLimit(
 				ryzome.deleteConversations([conversationId]),
 			);
 
-			return removed ? undefined : { cause: undefined };
+			return removed
+				? { state: "removed" }
+				: { state: "not-removed", cause: undefined };
 		} catch (cause) {
-			return { cause };
+			return { state: "not-removed", cause };
 		}
 	};
 
@@ -346,24 +436,26 @@ export function createAskLibrary(
 					cause instanceof NotConnectedError ||
 					cause instanceof RyzomeUnreachableError
 				) {
-					return { result: { outcome: "error", cause } };
+					return {
+						result: { outcome: "error", cause },
+						conversation: { state: "removed" },
+					};
 				}
 
 				return {
 					result: { outcome: "error", cause },
-					notRemoved: await remove(conversationId),
+					conversation: await remove(conversationId),
 				};
 			}
 
-			let result: AskResult;
+			const { result, runMayBeGoing } = await askIn(conversationId, request);
 
-			try {
-				result = await askIn(conversationId, request);
-			} catch (cause) {
-				result = { outcome: "error", cause };
-			}
-
-			return { result, notRemoved: await remove(conversationId) };
+			return {
+				result,
+				conversation: runMayBeGoing
+					? { state: "kept" }
+					: await remove(conversationId),
+			};
 		},
 	};
 }

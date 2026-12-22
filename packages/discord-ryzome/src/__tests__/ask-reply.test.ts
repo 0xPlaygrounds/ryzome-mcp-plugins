@@ -105,4 +105,10 @@ describe("failureMessage", () => {
 			expect(failureMessage(failure)).toContain("use credits");
 		}
 	});
+
+	it("does not speak of a run when it stopped before starting one", () => {
+		expect(failureMessage("not-started")).toBe(
+			"The bot is restarting, so I didn't put the question to Ryzome's AI. Ask again in a minute.",
+		);
+	});
 });

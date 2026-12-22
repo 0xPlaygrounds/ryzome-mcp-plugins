@@ -31,6 +31,7 @@ function servicesWithAsk() {
 	const asking = {
 		ask: vi.fn<AskLibrary["ask"]>().mockResolvedValue({
 			result: { outcome: "answered", answer: "A made-up answer." },
+			conversation: { state: "removed" },
 		}),
 	};
 

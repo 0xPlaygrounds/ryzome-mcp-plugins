@@ -95,6 +95,8 @@ export function failureMessage(failure: AskFailure): string {
 			return "Ryzome's AI finished without a written answer. Try again.";
 		case "gave-up":
 			return "Ryzome's AI hadn't finished after 10 minutes, so I stopped waiting. I can't cancel its run from here. It may still finish in Ryzome and use credits.";
+		case "not-started":
+			return "The bot is restarting, so I didn't put the question to Ryzome's AI. Ask again in a minute.";
 		case "stopping":
 			return "The bot is restarting, so I stopped waiting for the answer. I can't cancel the run from here. It may still finish in Ryzome and use credits. Ask again in a minute.";
 	}

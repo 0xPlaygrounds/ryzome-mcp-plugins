@@ -248,11 +248,24 @@ export function createRyzomeConnection(
 		// for, because a setting changed since. Its token is unspent, so it can
 		// be cancelled, and nobody gets access they were not asked to approve.
 		if (grantedScopes(grant.scope, oauth.scopes) !== "exact") {
-			await oauth.revoke(refreshToken, "refresh_token").catch(() => {});
+			const notCancelled = await oauth
+				.revoke(refreshToken, "refresh_token")
+				.then(
+					() => undefined,
+					(cause: unknown) => failureFields(cause),
+				);
+
 			grants.markBroken(guildId);
+
+			// Without Ryzome's confirmation the earlier sign-in may still work
+			// there, with the permissions it was approved under. The line has to
+			// say so, because nothing else will.
 			logger.error("grant_refresh", {
 				outcome: "broken",
-				stage: "other-permissions",
+				...notCancelled,
+				stage: notCancelled
+					? "other-permissions:cancel-not-confirmed"
+					: "other-permissions",
 				guildId,
 			});
 

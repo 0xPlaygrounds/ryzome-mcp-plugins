@@ -1,4 +1,4 @@
-import type { AskLibrary } from "./ask-library.js";
+import type { AskLibrary, ConversationFate } from "./ask-library.js";
 import { answerMessages, failureMessage } from "./ask-reply.js";
 import { CommandOptionType, QUESTION_MAX_LENGTH } from "./commands.js";
 import { NotConnectedError, RyzomeUnreachableError } from "./connection.js";
@@ -32,6 +32,25 @@ interface Question extends Asker {
  */
 const NOT_REMOVED_NOTE =
 	"I couldn't delete the conversation this question left in Ryzome. It is in the account's conversations as \"Asked from Discord\".";
+
+/**
+ * Added to the reply when the bot left the conversation on purpose, because
+ * its run may still be going. Whoever holds the account can see the run there.
+ */
+const KEPT_NOTE =
+	"I left this question's conversation in Ryzome, because its run may still be going there. It is in the account's conversations as \"Asked from Discord\".";
+
+/** What the reply says about a conversation that is still in the account. */
+function conversationNote(conversation: ConversationFate): string {
+	switch (conversation.state) {
+		case "removed":
+			return "";
+		case "kept":
+			return KEPT_NOTE;
+		case "not-removed":
+			return NOT_REMOVED_NOTE;
+	}
+}
 
 function errorMessage(cause: unknown): string {
 	if (cause instanceof NotConnectedError) return DISCONNECTED_MESSAGE;
@@ -83,22 +102,26 @@ async function ask(
 		threadId: question.threadId,
 	};
 
-	const { result, notRemoved } = await library.ask({
+	const { result, conversation } = await library.ask({
 		bundleId: question.bundleId,
 		question: question.text,
 	});
 
 	const durationMs = Date.now() - started;
 
-	if (notRemoved) {
+	if (conversation.state === "not-removed") {
 		services.logger.error("ask", {
 			...logged,
 			outcome: "conversation-not-removed",
-			...describeFailure(notRemoved.cause),
+			...describeFailure(conversation.cause),
 		});
 	}
 
-	const footer = notRemoved ? NOT_REMOVED_NOTE : "";
+	if (conversation.state === "kept") {
+		services.logger.info("ask", { ...logged, outcome: "conversation-kept" });
+	}
+
+	const footer = conversationNote(conversation);
 
 	if (result.outcome === "answered") {
 		services.logger.info("ask", { ...logged, outcome: "answered", durationMs });
