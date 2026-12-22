@@ -17,8 +17,9 @@ const ENTRYPOINT = fileURLToPath(
 
 /**
  * Runs the image's start script with stand-ins first on the PATH: `id` says
- * which user the script runs as, and `chown` and `setpriv` only write down
- * what they were asked to do. Nothing here needs root or changes an owner.
+ * which user the script runs as, and `mkdir`, `chown` and `setpriv` only write
+ * down what they were asked to do. Nothing here needs root, makes a directory
+ * or changes an owner, also when the tests themselves run as root.
  */
 function start(options: { uid: number; databasePath?: string }) {
 	const standIns = mkdtempSync(join(tmpdir(), "discord-ryzome-entrypoint-"));
@@ -30,6 +31,7 @@ function start(options: { uid: number; databasePath?: string }) {
 	};
 
 	standIn("id", `echo ${options.uid}`);
+	standIn("mkdir", `echo "mkdir $*" >> "${record}"`);
 	standIn("chown", `echo "chown $*" >> "${record}"`);
 	standIn("setpriv", `echo "setpriv $*" >> "${record}"`);
 
@@ -67,11 +69,13 @@ describe.skipIf(process.platform !== "linux")("docker-entrypoint.sh", () => {
 		["/data/./stories.sqlite", "/data"],
 		["/data/newsroom/../stories.sqlite", "/data"],
 	])(
-		"started as root with the store at %s, gives %s to the node user and drops to it",
+		"started as root with the store at %s, makes %s, gives it to the node user and drops to it",
 		(databasePath, dataDirectory) => {
 			const run = start({ uid: 0, databasePath });
 
+			// A new volume has no directory under /data yet, so it is made first.
 			expect(run.asRoot).toEqual([
+				`mkdir -p -- ${dataDirectory}`,
 				`chown -R node:node ${dataDirectory}`,
 				"setpriv --reuid=node --regid=node --init-groups echo started",
 			]);
@@ -101,7 +105,7 @@ describe.skipIf(process.platform !== "linux")("docker-entrypoint.sh", () => {
 		"data/stories.sqlite",
 		"-R/stories.sqlite",
 	])(
-		"started as root with the store at %s, changes no owner and does not start",
+		"started as root with the store at %s, makes no directory, changes no owner and does not start",
 		(databasePath) => {
 			const run = start({ uid: 0, databasePath });
 
@@ -112,7 +116,7 @@ describe.skipIf(process.platform !== "linux")("docker-entrypoint.sh", () => {
 		},
 	);
 
-	it("started as any other user, changes no owner and starts the command directly", () => {
+	it("started as any other user, makes no directory, changes no owner and starts the command directly", () => {
 		const run = start({ uid: 1000, databasePath: "/etc/stories.sqlite" });
 
 		expect(run.asRoot).toEqual([]);
