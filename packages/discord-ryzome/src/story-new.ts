@@ -47,7 +47,7 @@ function failureMessage(step: Step, cause: unknown): string {
 		case "bundle":
 			return `Ryzome didn't confirm the bundle${note}, so no forum post was opened. A bundle may have been left in Ryzome. Try again.`;
 		case "post":
-			return `I couldn't open the forum post${note}. An empty bundle was left in Ryzome. Check that the bot can post in the story forum, then try again.`;
+			return `Discord didn't confirm the forum post${note}. An empty bundle was left in Ryzome, and a post may have been opened where /save won't work. Check that the bot can post in the story forum, then try again.`;
 		case "record":
 			return "The post and the bundle were created, but I couldn't link them, so /save won't work in that post. Run /story new again.";
 	}

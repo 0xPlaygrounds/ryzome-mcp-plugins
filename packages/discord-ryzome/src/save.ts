@@ -63,10 +63,16 @@ async function saveLink(
 			durationMs: Date.now() - started,
 		});
 
+		// The bot never opens a link, so it cannot use the page's own title.
+		const titledWith =
+			link.kind === "youtube"
+				? '"YouTube video" and the video\'s ID'
+				: "the link's site and path";
+
 		await finishPrivately(
 			services,
 			interaction,
-			`Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nIts title there is the link's site and path.`,
+			`Saved the link to this story's bundle: ${services.library.bundleUrl(target.bundleId)}\nIts title there is ${titledWith}.`,
 		);
 	} catch (cause) {
 		services.logger.error("save", {

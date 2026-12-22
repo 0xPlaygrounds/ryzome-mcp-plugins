@@ -127,19 +127,22 @@ describe("/story new", () => {
 		);
 	});
 
-	it("stores no record when the forum post fails, and says a bundle was left", async () => {
+	it("stores no record when Discord does not confirm the forum post, and says what may have been left", async () => {
 		const { services, discord, store } = testServices();
 		const link = vi.spyOn(store, "link");
 
+		// No answer in time: Discord may have opened the post all the same.
 		discord.createStoryPost.mockRejectedValue(
-			new DiscordApiError("createStoryPost", 403, 50013),
+			new DOMException("The operation timed out.", "TimeoutError"),
 		);
 		await storyNew("City budget", undefined, services).followUp?.();
 
 		expect(link).not.toHaveBeenCalled();
 		expect(discord.editReply).toHaveBeenCalledWith(
 			INTERACTION_TOKEN,
-			expect.stringContaining("An empty bundle was left in Ryzome"),
+			expect.stringMatching(
+				/empty bundle was left in Ryzome.*post may have been opened/,
+			),
 		);
 	});
 });

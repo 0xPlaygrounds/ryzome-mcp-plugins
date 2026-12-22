@@ -90,6 +90,23 @@ describe("/save", () => {
 		);
 	});
 
+	it.each([
+		["https://example.com/report", "the link's site and path"],
+		["https://youtu.be/abcdefghijk", '"YouTube video" and the video\'s ID'],
+	])(
+		"tells the person how the saved link %s is titled in the bundle",
+		async (link, titledWith) => {
+			const { services, discord } = storyServices();
+
+			await save(saveLinkCommand(link), services).followUp?.();
+
+			expect(discord.editReply).toHaveBeenCalledWith(
+				INTERACTION_TOKEN,
+				expect.stringContaining(`Its title there is ${titledWith}.`),
+			);
+		},
+	);
+
 	it("refuses text that is not a web link without calling Ryzome", () => {
 		const { services, library } = storyServices();
 		const outcome = save(saveLinkCommand("javascript:alert(1)"), services);
