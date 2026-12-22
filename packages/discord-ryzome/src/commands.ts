@@ -13,8 +13,7 @@ export const LINK_MAX_LENGTH = 2000;
 
 /**
  * The commands registered for the server. They carry no default permission
- * limit: the bot checks the Editors role itself on every use, because a
- * server's admins can re-assign who may run a command.
+ * limit: the bot checks the Editors role itself on every use.
  */
 export const guildCommands = [
 	{

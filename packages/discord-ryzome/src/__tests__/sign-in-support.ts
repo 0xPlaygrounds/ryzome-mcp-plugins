@@ -6,7 +6,7 @@ import { createGrantStore } from "../grant-store.js";
 import { createLogger } from "../log.js";
 import { openRecords } from "../records.js";
 import { createRyzomeOAuth, REQUESTED_SCOPES } from "../ryzome-oauth.js";
-import { openStoryStore } from "../story-store.js";
+import { createStoryStore } from "../story-store.js";
 import { createTokenSeal } from "../token-seal.js";
 import { GUILD_ID, MEMBER_ID, temporaryStorePath } from "./support.js";
 
@@ -243,8 +243,8 @@ export function signInFixture(options: FixtureOptions = {}) {
 	const server = options.server ?? fakeSignInServer();
 	const logLines: string[] = [];
 	const clock = { now: START_TIME };
-	const stories = openStoryStore(path);
 	const records = openRecords(path);
+	const stories = createStoryStore(records);
 	const grants = createGrantStore(records);
 	const absences = createAbsenceStore(records);
 	const checkAccount = vi.fn<AccountCheck>().mockResolvedValue("same");

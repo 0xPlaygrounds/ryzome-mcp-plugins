@@ -1,5 +1,6 @@
+import type { DatabaseSync } from "node:sqlite";
 import { RyzomeClient } from "@ryzome-ai/ryzome-core";
-import { createAbsenceStore } from "./absence-store.js";
+import { type AbsenceStore, createAbsenceStore } from "./absence-store.js";
 import { signInGuildCommands } from "./commands.js";
 import type { BotConfig, Startup } from "./config.js";
 import { createRyzomeConnection, type RyzomeConnection } from "./connection.js";
@@ -23,7 +24,7 @@ import { createFileDownloader } from "./save-file.js";
 import { createBotServer } from "./server.js";
 import { createSignatureVerifier, refuseEverySignature } from "./signature.js";
 import { createStoryLibrary, type RyzomeGateway } from "./story-library.js";
-import { openStoryStore } from "./story-store.js";
+import { createStoryStore, type StoryStore } from "./story-store.js";
 import { createTokenSeal } from "./token-seal.js";
 import { createUsageLimits } from "./usage-limits.js";
 
@@ -55,7 +56,6 @@ async function waitForSetup(
 ): Promise<RunningBot> {
 	const { logger } = settings;
 
-	// Names only. A variable's value never reaches a log line.
 	logger.error("setup_needed", { missing: startup.missing });
 
 	const server = createBotServer({
@@ -75,6 +75,71 @@ async function waitForSetup(
 	return { port, stop: (waitMs) => server.close(waitMs) };
 }
 
+interface Stores {
+	records: DatabaseSync;
+	stories: StoryStore;
+	absences: AbsenceStore;
+}
+
+/** The bot's way to Ryzome. There is a connection only when it signs in. */
+interface RyzomeReach {
+	ryzome: RyzomeGateway;
+	connection?: RyzomeConnection;
+}
+
+/**
+ * With an API key the gateway is the key's client. With sign-in it acts
+ * through the server's sign-in, which the connection keeps.
+ */
+function reachRyzome(
+	config: BotConfig,
+	stores: Stores,
+	settings: BotSettings,
+): RyzomeReach {
+	const { credential } = config;
+
+	if (credential.mode === "apiKey") {
+		// Only this key is used. It is passed in API-key mode explicitly, so no
+		// other credential variable in the environment can take its place.
+		return {
+			ryzome: new RyzomeClient({
+				apiKey: credential.apiKey,
+				authMode: "apiKey",
+				apiUrl: config.ryzomeApiUrl,
+				appUrl: config.ryzomeAppUrl,
+			}),
+		};
+	}
+
+	const clientFor = (accessToken: string) =>
+		new RyzomeClient({
+			accessToken,
+			authMode: "bearer",
+			apiUrl: config.ryzomeApiUrl,
+			appUrl: config.ryzomeAppUrl,
+		});
+
+	const connection = createRyzomeConnection({
+		grants: createGrantStore(stores.records),
+		seal: createTokenSeal(credential.tokenKey),
+		oauth: createRyzomeOAuth({
+			issuer: credential.issuer,
+			clientId: credential.clientId,
+			callbackUrl: credential.callbackUrl,
+			fetch: settings.fetch,
+		}),
+		stories: stores.stories,
+		absences: stores.absences,
+		checkAccount: createAccountCheck(clientFor),
+		logger: settings.logger,
+	});
+
+	return {
+		ryzome: createSignedInGateway(config.guildId, connection, clientFor),
+		connection,
+	};
+}
+
 async function serve(
 	config: BotConfig,
 	settings: BotSettings,
@@ -84,8 +149,8 @@ async function serve(
 
 	settings.onStep?.("open-store");
 
-	const store = openStoryStore(config.databasePath);
 	const records = openRecords(config.databasePath);
+	const store = createStoryStore(records);
 	const absences = createAbsenceStore(records);
 
 	const discord = createDiscordApi({
@@ -98,44 +163,11 @@ async function serve(
 		sleep: settings.sleep,
 	});
 
-	let ryzome: RyzomeGateway;
-	let connection: RyzomeConnection | undefined;
-
-	if (credential.mode === "apiKey") {
-		// Only this key is used. It is passed in API-key mode explicitly, so no
-		// other credential variable in the environment can take its place.
-		ryzome = new RyzomeClient({
-			apiKey: credential.apiKey,
-			authMode: "apiKey",
-			apiUrl: config.ryzomeApiUrl,
-			appUrl: config.ryzomeAppUrl,
-		});
-	} else {
-		const clientFor = (accessToken: string) =>
-			new RyzomeClient({
-				accessToken,
-				authMode: "bearer",
-				apiUrl: config.ryzomeApiUrl,
-				appUrl: config.ryzomeAppUrl,
-			});
-
-		connection = createRyzomeConnection({
-			grants: createGrantStore(records),
-			seal: createTokenSeal(credential.tokenKey),
-			oauth: createRyzomeOAuth({
-				issuer: credential.issuer,
-				clientId: credential.clientId,
-				callbackUrl: credential.callbackUrl,
-				fetch: settings.fetch,
-			}),
-			stories: store,
-			absences,
-			checkAccount: createAccountCheck(clientFor),
-			logger,
-		});
-
-		ryzome = createSignedInGateway(guildId, connection, clientFor);
-	}
+	const { ryzome, connection } = reachRyzome(
+		config,
+		{ records, stories: store, absences },
+		settings,
+	);
 
 	const serveCommands = createInteractionRouter({
 		guildId,
@@ -206,9 +238,8 @@ async function serve(
 		return true;
 	};
 
-	// The token must be this application's own. With another application's
-	// token Discord would list that application's servers, and the hourly
-	// check would take this server's absence from them for a removal.
+	// The token must be this application's own, or the hourly check would
+	// read another application's servers.
 	settings.onStep?.("check-token");
 	await discord.confirmOwnToken();
 
@@ -278,7 +309,6 @@ async function serve(
 			await server.close(waitMs);
 			// A refresh under way is left to finish, so its new token is stored.
 			await lastRun;
-			store.close();
 			records.close();
 		},
 	};

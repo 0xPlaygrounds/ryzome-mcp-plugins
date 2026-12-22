@@ -12,7 +12,7 @@ const TIMESTAMP_PATTERN = /^\d{1,12}$/;
 /**
  * A correctly signed request is still refused when its timestamp is further
  * than this from the service's clock, so a captured request cannot be replayed
- * later. Discord's docs do not require this check; the security review does.
+ * later.
  */
 export const MAX_SIGNATURE_AGE_SECONDS = 300;
 

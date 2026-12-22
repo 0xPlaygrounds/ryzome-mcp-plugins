@@ -2,8 +2,7 @@ import { isIP } from "node:net";
 import { LINK_MAX_LENGTH } from "./commands.js";
 
 /**
- * A link as it will be stored. The title is made from the link's own text,
- * because the bot never opens a link to read the page's title.
+ * A link as it will be stored. The title is made from the link's own text.
  */
 export type SavableLink =
 	| { kind: "website"; url: string; title: string }
@@ -67,8 +66,8 @@ function isPublicHostName(hostname: string): boolean {
 }
 
 /**
- * Decides how a link is stored. The bot never opens the link: it only reads
- * the text. Returns nothing for anything that is not a plain web address.
+ * Decides how a link is stored, from its text alone. Returns nothing for
+ * anything that is not a plain web address.
  */
 export function classifyLink(text: string): SavableLink | undefined {
 	const trimmed = text.trim();

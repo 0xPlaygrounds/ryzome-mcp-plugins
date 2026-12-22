@@ -29,6 +29,15 @@ export function createSetupRouter(): InteractionRouter {
 			: privateMessage("This bot isn't set up yet.");
 }
 
+/** What the person is told when the sign-in gave no access token. */
+function noTokenMessage(cause: unknown): string {
+	if (cause instanceof NotConnectedError) return DISCONNECTED_MESSAGE;
+
+	return cause instanceof RyzomeUnreachableError
+		? "I couldn't reach Ryzome's sign-in service. Nothing was created or saved. Try again in a minute."
+		: "Something went wrong before I could start. Nothing was created or saved. Try again.";
+}
+
 /**
  * In sign-in mode, makes sure the server's sign-in gives a current access
  * token before a command's work starts. A sign-in that has just ended is
@@ -46,30 +55,6 @@ function afterSignInCheck(
 
 	if (!connection || !followUp) return outcome;
 
-	const refuse = async (cause: unknown) => {
-		if (cause instanceof NotConnectedError) {
-			await finishPrivately(services, interaction, DISCONNECTED_MESSAGE);
-
-			return;
-		}
-
-		if (cause instanceof RyzomeUnreachableError) {
-			await finishPrivately(
-				services,
-				interaction,
-				"I couldn't reach Ryzome's sign-in service. Nothing was created or saved. Try again in a minute.",
-			);
-
-			return;
-		}
-
-		await finishPrivately(
-			services,
-			interaction,
-			"Something went wrong before I could start. Nothing was created or saved. Try again.",
-		);
-	};
-
 	return {
 		reply: outcome.reply,
 		followUp: async () => {
@@ -84,7 +69,7 @@ function afterSignInCheck(
 					guildId,
 				});
 
-				await refuse(cause);
+				await finishPrivately(services, interaction, noTokenMessage(cause));
 
 				return;
 			}

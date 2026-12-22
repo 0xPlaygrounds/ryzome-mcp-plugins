@@ -9,7 +9,7 @@ import {
 	DELETE_AFTER_MISSING_MS,
 	REMOVAL_CHECK_INTERVAL_MS,
 } from "../removal-check.js";
-import { openStoryStore } from "../story-store.js";
+import { createStoryStore } from "../story-store.js";
 import { START_TIME } from "./sign-in-support.js";
 import {
 	BUNDLE_ID,
@@ -23,8 +23,9 @@ type Answer = "present" | "absent" | "unknown";
 
 function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 	const file = path ?? temporaryStorePath();
-	const stories = openStoryStore(file);
-	const absences = createAbsenceStore(openRecords(file));
+	const records = openRecords(file);
+	const stories = createStoryStore(records);
+	const absences = createAbsenceStore(records);
 	const clock = { now: START_TIME };
 	const logLines: string[] = [];
 	const listGuildIds = vi.fn<() => Promise<string[]>>();

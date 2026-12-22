@@ -60,7 +60,9 @@ export type FileRefusal =
 	| "unsupported-type"
 	| "too-large"
 	| "contents-mismatch"
-	| "download-failed";
+	| "download-failed"
+	/** Every place for a file save is taken. */
+	| "busy";
 
 export class FileRefusedError extends Error {
 	readonly refusal: FileRefusal;

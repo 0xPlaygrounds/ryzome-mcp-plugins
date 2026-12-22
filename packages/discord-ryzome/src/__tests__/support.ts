@@ -9,10 +9,11 @@ import {
 	type ReceivedInteraction,
 } from "../interaction.js";
 import { createLogger } from "../log.js";
+import { openRecords } from "../records.js";
 import type { FileDownloader } from "../save-file.js";
 import type { BotServices } from "../services.js";
 import type { StoryLibrary } from "../story-library.js";
-import { openStoryStore } from "../story-store.js";
+import { createStoryStore } from "../story-store.js";
 import { createUsageLimits } from "../usage-limits.js";
 
 // Every ID below is made up. None belongs to a real server, role, post or person.
@@ -80,7 +81,7 @@ export function testServices() {
 	};
 
 	const downloadFile = vi.fn<FileDownloader>();
-	const store = openStoryStore(temporaryStorePath());
+	const store = createStoryStore(openRecords(temporaryStorePath()));
 
 	const services: BotServices = {
 		guildId: GUILD_ID,

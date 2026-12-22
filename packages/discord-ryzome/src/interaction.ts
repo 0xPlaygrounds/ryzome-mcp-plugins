@@ -49,8 +49,6 @@ const memberSchema = z.object({
 		.string()
 		.regex(/^\d{1,30}$/)
 		.optional(),
-	// Read to count the member's uses against the limits, which stay in
-	// memory, and by `/ryzome connect`. It is never logged.
 	user: z.object({ id: snowflake }),
 });
 

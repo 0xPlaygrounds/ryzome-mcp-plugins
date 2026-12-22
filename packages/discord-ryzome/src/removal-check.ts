@@ -13,11 +13,9 @@ const MISSES_BEFORE_ACTING = 2;
 export const DELETE_AFTER_MISSING_MS = 24 * 60 * 60_000;
 
 export interface RemovalCheckSettings {
-	/** The one server this deployment serves. */
 	guildId: string;
 	/** Throws unless Discord says the bot token is this application's own. */
 	confirmOwnToken(): Promise<void>;
-	/** Asks Discord which servers the bot is in. */
 	listGuildIds(): Promise<string[]>;
 	absences: AbsenceStore;
 	stories: Pick<StoryStore, "forgetGuild">;
@@ -61,8 +59,6 @@ export function createRemovalCheck(
 		let guildIds: string[];
 
 		try {
-			// Another application's token lists that application's servers. This
-			// server's absence from them says nothing about a removal.
 			await settings.confirmOwnToken();
 			guildIds = await settings.listGuildIds();
 		} catch (cause) {
