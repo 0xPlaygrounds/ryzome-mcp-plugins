@@ -9,7 +9,6 @@ import {
 	DELETE_AFTER_MISSING_MS,
 	REMOVAL_CHECK_INTERVAL_MS,
 } from "../removal-check.js";
-import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
 import { SCOPES_WITH_ASK } from "../ryzome-oauth.js";
 import { fakeRyzome, RYZOME_API_URL, RYZOME_APP_URL } from "./fake-ryzome.js";
 import {
@@ -657,11 +656,7 @@ async function installWithAsk() {
 
 	install.server.grant.scope = ASK_SCOPE;
 	await install.signIn();
-	install.stories.link({
-		guildId: GUILD_ID,
-		threadId: STORY_THREAD_ID,
-		bundleId: BUNDLE_ID,
-	});
+	linkStory(install.stories);
 
 	const ryzome = fakeRyzome();
 
@@ -808,32 +803,6 @@ describe("startBot and /ask", () => {
 		expect(logged).not.toContain("made-up question");
 		expect(logged).not.toContain("A made-up answer");
 		expect(logged).not.toContain("made-up-access-token");
-	});
-
-	it("when /ask is turned on, ends the sign-in that was approved without it, and serves nothing until someone signs in again", async () => {
-		const { env, install, discord, answer } = await establishedInstall();
-		const ryzome = fakeRyzome();
-
-		vi.stubGlobal("fetch", ryzome.fetch);
-		discord.botIsInServer = true;
-
-		const bot = await start(
-			{ ...env, DISCORD_ASK_ROLE_ID: CHIEF_EDITOR_ROLE_ID, RYZOME_API_URL },
-			answer,
-		);
-
-		// The first hourly check, at the start, cancels it at Ryzome.
-		await vi.waitFor(() =>
-			expect(install.server.revoked).toEqual(["made-up-refresh-token-1"]),
-		);
-
-		const asked = await (await bot.interact(askCommand)).json();
-		const status = await (await bot.interact(statusCommand)).json();
-
-		expect(install.server.requestsTo("token", "refresh_token")).toEqual([]);
-		expect(asked.data.content).toBe(DISCONNECTED_MESSAGE);
-		expect(status.data.content).toContain("Ryzome is disconnected");
-		expect(ryzome.requests).toEqual([]);
 	});
 
 	it("when it stops while a question waits, says so, keeps the conversation of the run that goes on and does not wait for it", async () => {

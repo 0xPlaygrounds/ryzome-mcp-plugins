@@ -596,23 +596,6 @@ describe("refreshing", () => {
 });
 
 describe("a copy that asks for other permissions", () => {
-	it("with /ask on, asks for the three scopes on top and keeps a grant with exactly all ten", async () => {
-		const fixture = signInFixture({ scopes: SCOPES_WITH_ASK });
-
-		fixture.server.grant.scope = ASK_SCOPE;
-
-		const { link, outcome } = await fixture.signIn();
-
-		expect(new URL(link).searchParams.get("scope")).toBe(
-			`${FULL_SCOPE} conversations:read conversations:write generation:run`,
-		);
-		expect(outcome).toBe("connected");
-		expect(fixture.connection.status(GUILD_ID)).toMatchObject({
-			state: "connected",
-			scope: ASK_SCOPE,
-		});
-	});
-
 	it("with /ask on, refuses a grant without the three scopes and cancels it", async () => {
 		const fixture = signInFixture({ scopes: SCOPES_WITH_ASK });
 

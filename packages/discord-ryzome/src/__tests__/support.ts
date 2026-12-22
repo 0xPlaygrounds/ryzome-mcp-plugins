@@ -234,6 +234,13 @@ export function saveLinkCommand(link: string): CommandPayload {
 	return { name: "save", options: [{ type: 3, name: "link", value: link }] };
 }
 
+export function askCommand(question = "A made-up question?"): CommandPayload {
+	return {
+		name: "ask",
+		options: [{ type: 3, name: "question", value: question }],
+	};
+}
+
 export interface TestAttachment {
 	filename: string;
 	size?: number;

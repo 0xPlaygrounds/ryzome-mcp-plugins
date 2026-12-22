@@ -11,6 +11,7 @@ import {
 } from "./sign-in-support.js";
 import {
 	ADMINISTRATOR,
+	askCommand,
 	CHIEF_EDITOR_ROLE_ID,
 	GUILD_ID,
 	INTERACTION_TOKEN,
@@ -338,17 +339,7 @@ describe("/ask in sign-in mode", () => {
 		linkStory(store);
 
 		const ask = () =>
-			route(
-				receivedCommand(
-					{
-						name: "ask",
-						options: [
-							{ type: 3, name: "question", value: "A made-up question?" },
-						],
-					},
-					{ roles: [CHIEF_EDITOR_ROLE_ID] },
-				),
-			);
+			route(receivedCommand(askCommand(), { roles: [CHIEF_EDITOR_ROLE_ID] }));
 
 		// As many refusals as the member may ask in ten minutes.
 		for (let use = 1; use <= USAGE_LIMITS.ask.member.uses; use += 1) {

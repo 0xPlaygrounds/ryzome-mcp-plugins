@@ -6,11 +6,12 @@ import { DiscordApiError } from "../discord-api.js";
 import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
 import { RyzomeRunError } from "../ryzome-runs.js";
 import {
+	askCommand,
 	BUNDLE_ID,
-	type CommandPayload,
 	commandInteraction,
 	GUILD_ID,
 	INTERACTION_TOKEN,
+	linkStory,
 	MEMBER_ID,
 	OTHER_GUILD_ID,
 	OTHER_THREAD_ID,
@@ -32,13 +33,6 @@ const KEPT =
 
 const REMOVED = { state: "removed" } as const;
 
-function askCommand(question: string): CommandPayload {
-	return {
-		name: "ask",
-		options: [{ type: 3, name: "question", value: question }],
-	};
-}
-
 function answered(answer: string): AskReport {
 	return { result: { outcome: "answered", answer }, conversation: REMOVED };
 }
@@ -47,11 +41,7 @@ function answered(answer: string): AskReport {
 function askServices(report: AskReport = answered("A made-up answer.")) {
 	const context = testServices();
 
-	context.store.link({
-		guildId: GUILD_ID,
-		threadId: STORY_THREAD_ID,
-		bundleId: BUNDLE_ID,
-	});
+	linkStory(context.store);
 
 	const asking = { ask: vi.fn<AskLibrary["ask"]>().mockResolvedValue(report) };
 

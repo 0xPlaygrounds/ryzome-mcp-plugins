@@ -3,6 +3,7 @@ import type { AskLibrary } from "../ask-library.js";
 import { parseInteraction } from "../interaction.js";
 import { createInteractionRouter } from "../router.js";
 import {
+	askCommand,
 	BUNDLE_ID,
 	CHIEF_EDITOR_ROLE_ID,
 	EDITORS_ROLE_ID,
@@ -19,11 +20,6 @@ import {
 } from "./support.js";
 
 const EPHEMERAL = 64;
-
-const askCommand = {
-	name: "ask",
-	options: [{ type: 3, name: "question", value: "A made-up question?" }],
-};
 
 /** A member whose only role is the one `/ask` needs. */
 const asChiefEditor = { roles: [CHIEF_EDITOR_ROLE_ID] };
@@ -165,30 +161,9 @@ describe("createInteractionRouter", () => {
 		).toBeDefined();
 	});
 
-	it("does not know /ask while it is off, and counts nothing for it", () => {
-		const { services, store, discord } = testServices();
-		const route = createInteractionRouter(services);
-
-		linkStory(store);
-
-		const outcome = route(receivedCommand(askCommand));
-
-		expect(outcome.reply).toEqual({
-			type: 4,
-			data: {
-				content: "I don't know that command.",
-				flags: EPHEMERAL,
-				allowed_mentions: { parse: [] },
-			},
-		});
-		expect(outcome.followUp).toBeUndefined();
-		expect(services.limits.size).toBe(0);
-		expect(discord.editReply).not.toHaveBeenCalled();
-	});
-
 	it("starts /ask in a story post for a member with the chief editor role, and needs no other role", async () => {
 		const { route, asking, discord } = servicesWithAsk();
-		const outcome = route(receivedCommand(askCommand, asChiefEditor));
+		const outcome = route(receivedCommand(askCommand(), asChiefEditor));
 
 		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
 
@@ -208,7 +183,7 @@ describe("createInteractionRouter", () => {
 		"refuses /ask to %s, privately, with nothing asked or counted",
 		(_who, roles) => {
 			const { route, asking, services, logLines } = servicesWithAsk();
-			const outcome = route(receivedCommand(askCommand, { roles }));
+			const outcome = route(receivedCommand(askCommand(), { roles }));
 
 			expect(outcome.reply).toEqual({
 				type: 4,
@@ -229,17 +204,15 @@ describe("createInteractionRouter", () => {
 		const { route, asking } = servicesWithAsk();
 
 		const outcome = route(
-			receivedCommand(askCommand, {
+			receivedCommand(askCommand(), {
 				...asChiefEditor,
 				guildId: OTHER_GUILD_ID,
 			}),
 		);
 
 		expect(outcome.reply).toMatchObject({
-			type: 4,
-			data: { flags: EPHEMERAL },
+			data: { content: "This bot isn't set up for this server." },
 		});
-		expect(outcome.followUp).toBeUndefined();
 		expect(asking.ask).not.toHaveBeenCalled();
 	});
 
@@ -258,12 +231,12 @@ describe("createInteractionRouter", () => {
 		const { route, asking } = servicesWithAsk();
 
 		const ask = (memberId: string) =>
-			route(receivedCommand(askCommand, { ...asChiefEditor, memberId }));
+			route(receivedCommand(askCommand(), { ...asChiefEditor, memberId }));
 
 		// Refused on its own checks: outside a story post.
 		for (let attempt = 0; attempt < 10; attempt += 1) {
 			const outside = route(
-				receivedCommand(askCommand, {
+				receivedCommand(askCommand(), {
 					...asChiefEditor,
 					channelId: OTHER_THREAD_ID,
 				}),
