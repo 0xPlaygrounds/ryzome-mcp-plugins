@@ -2,13 +2,15 @@ import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type RunningBot, startBot } from "../bot.js";
 import { loadConfig, type Startup } from "../config.js";
-import { DiscordApiError } from "../discord-api.js";
+import { KEEP_ALIVE_AFTER_MS } from "../connection.js";
+import { DiscordApiError, ForeignTokenError } from "../discord-api.js";
 import { createLogger } from "../log.js";
 import { REMOVAL_CHECK_INTERVAL_MS } from "../removal-check.js";
 import {
 	CLIENT_ID,
 	discordSigner,
 	ISSUER,
+	START_TIME,
 	signInFixture,
 	TOKEN_KEY,
 } from "./sign-in-support.js";
@@ -24,10 +26,14 @@ import {
 
 const signer = discordSigner();
 
+const APPLICATION_ID = "700000000000000001";
+
+const OTHER_APPLICATION_ID = "700000000000000002";
+
 /** A complete, made-up environment for a copy that signs in to Ryzome. */
 function signInEnvironment() {
 	return {
-		DISCORD_APPLICATION_ID: "700000000000000001",
+		DISCORD_APPLICATION_ID: APPLICATION_ID,
 		DISCORD_PUBLIC_KEY: signer.publicKeyHex,
 		DISCORD_BOT_TOKEN: "made-up-bot-token",
 		DISCORD_GUILD_ID: GUILD_ID,
@@ -65,11 +71,18 @@ type SentInteraction = { type: 1 } | typeof connectCommand;
 
 let running: RunningBot | undefined;
 
-/** Discord as the bot sees it: in its server, with a token Discord accepts. */
-const inItsServer: typeof fetch = async (input) =>
-	String(input).includes("/users/@me/guilds")
+/** Discord as the bot sees it: in its server, with its own token. */
+const inItsServer: typeof fetch = async (input) => {
+	const url = String(input);
+
+	if (url.endsWith("/applications/@me")) {
+		return Response.json({ id: APPLICATION_ID });
+	}
+
+	return url.includes("/users/@me/guilds")
 		? Response.json([{ id: GUILD_ID }])
 		: Response.json([]);
+};
 
 async function start(env: NodeJS.ProcessEnv, answer = inItsServer) {
 	const logLines: string[] = [];
@@ -78,6 +91,8 @@ async function start(env: NodeJS.ProcessEnv, answer = inItsServer) {
 	running = await startBot(onFreePort(loadConfig(env)), {
 		logger: createLogger((line) => logLines.push(line)),
 		fetch: send,
+		// A refused registration is tried again without the wait in between.
+		sleep: async () => {},
 	});
 
 	const url = `http://127.0.0.1:${running.port}`;
@@ -192,22 +207,38 @@ describe("startBot", () => {
 	});
 });
 
+/** What the file of an established copy holds for its server. */
+interface Held {
+	signIn: boolean;
+	story: boolean;
+}
+
 /**
  * A copy whose file already holds a sign-in and a story for its server, and a
  * Discord that the test can take the bot out of.
  */
-async function establishedInstall() {
+async function establishedInstall(held: Held = { signIn: true, story: true }) {
 	const env = signInEnvironment();
 	const install = signInFixture({ path: env.DISCORD_RYZOME_DB_PATH });
 
-	await install.signIn();
-	install.stories.link({
-		guildId: GUILD_ID,
-		threadId: STORY_THREAD_ID,
-		bundleId: BUNDLE_ID,
-	});
+	if (held.signIn) await install.signIn();
 
-	const discord = { botIsInServer: false, tokenIsGood: true };
+	if (held.story) {
+		install.stories.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+	}
+
+	const discord = {
+		botIsInServer: false,
+		tokenIsGood: true,
+		/** The application Discord says the bot token belongs to. */
+		tokenApplicationId: APPLICATION_ID,
+		/** How Discord refuses a registration while the bot is not in the server. */
+		registrationRefusal: 403,
+	};
 
 	const answer: typeof fetch = async (input, init) => {
 		const url = String(input);
@@ -216,6 +247,10 @@ async function establishedInstall() {
 
 		if (!discord.tokenIsGood) {
 			return Response.json({ code: 0 }, { status: 401 });
+		}
+
+		if (url.endsWith("/applications/@me")) {
+			return Response.json({ id: discord.tokenApplicationId });
 		}
 
 		if (url.includes("/users/@me/guilds")) {
@@ -227,7 +262,7 @@ async function establishedInstall() {
 		// Discord's answer to a command registration for a server the bot is not in.
 		return discord.botIsInServer
 			? Response.json([])
-			: Response.json({ code: 50001 }, { status: 403 });
+			: Response.json({ code: 50001 }, { status: discord.registrationRefusal });
 	};
 
 	const guildListsAsked = (send: ReturnType<typeof vi.fn<typeof fetch>>) =>
@@ -307,6 +342,58 @@ describe("startBot after the bot was removed from its server", () => {
 		expect(reply.data.content).toContain(`<${ISSUER}/oauth2/authorize?`);
 	});
 
+	it.each([
+		{ kept: "a sign-in alone", held: { signIn: true, story: false } },
+		{ kept: "a story alone", held: { signIn: false, story: true } },
+	])(
+		"stays up with $kept on record, also when Discord answers 404",
+		async ({ held }) => {
+			const established = await establishedInstall(held);
+
+			established.discord.registrationRefusal = 404;
+
+			const bot = await start(established.env, established.answer);
+
+			const refusals = bot.logLines
+				.map((line) => JSON.parse(line))
+				.filter((line) => line.event === "commands_not_registered");
+
+			expect((await fetch(`${bot.url}/healthz`)).status).toBe(200);
+			expect(refusals).toEqual([
+				expect.objectContaining({
+					outcome: "kept-running-for-removal-check",
+					status: 404,
+				}),
+			]);
+		},
+	);
+
+	it.each([429, 500])(
+		"still refuses to start when Discord answers the registration with %i, whatever is stored",
+		async (status) => {
+			const established = await establishedInstall();
+
+			established.discord.registrationRefusal = status;
+
+			await expect(
+				start(established.env, established.answer),
+			).rejects.toMatchObject({ status });
+			expect(established.install.server.revoked).toEqual([]);
+		},
+	);
+
+	it("refuses to start with another application's bot token, whatever is stored, and cancels nothing", async () => {
+		const established = await establishedInstall();
+
+		established.discord.tokenApplicationId = OTHER_APPLICATION_ID;
+
+		await expect(
+			start(established.env, established.answer),
+		).rejects.toBeInstanceOf(ForeignTokenError);
+		expect(established.install.server.revoked).toEqual([]);
+		expect(established.install.grants.find(GUILD_ID)?.state).toBe("connected");
+	});
+
 	it("still refuses to start when the bot token is refused, or when nothing of the server's is stored", async () => {
 		const established = await establishedInstall();
 
@@ -321,5 +408,80 @@ describe("startBot after the bot was removed from its server", () => {
 		await expect(
 			start(signInEnvironment(), fresh.answer),
 		).rejects.toBeInstanceOf(DiscordApiError);
+	});
+});
+
+describe("startBot with a sign-in that has been idle", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	const timers = ["setInterval", "clearInterval", "Date"] as const;
+
+	const refreshes = (install: ReturnType<typeof signInFixture>) =>
+		install.server.requestsTo("token", "refresh_token");
+
+	it("refreshes it from the hourly run once a week has passed", async () => {
+		vi.useFakeTimers({ toFake: [...timers], now: START_TIME });
+
+		const { env, install, discord, answer, guildListsAsked } =
+			await establishedInstall();
+
+		discord.botIsInServer = true;
+
+		const bot = await start(env, answer);
+
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+
+		expect(refreshes(install)).toEqual([]);
+
+		vi.setSystemTime(START_TIME + KEEP_ALIVE_AFTER_MS);
+		await vi.advanceTimersByTimeAsync(REMOVAL_CHECK_INTERVAL_MS);
+		await vi.waitFor(() => expect(refreshes(install)).toHaveLength(1));
+	});
+
+	it("lets a refresh under way finish before it closes the file", async () => {
+		vi.useFakeTimers({
+			toFake: [...timers],
+			now: START_TIME + KEEP_ALIVE_AFTER_MS,
+		});
+
+		const { env, install, discord, answer } = await establishedInstall();
+
+		discord.botIsInServer = true;
+
+		const answerRefresh = install.server.holdNextAnswer();
+
+		await start(env, answer);
+		// The first hourly run finds the sign-in a week idle and refreshes it.
+		await vi.waitFor(() => expect(refreshes(install)).toHaveLength(1));
+
+		let stopped = false;
+
+		const stopping = running?.stop(1000).then(() => {
+			stopped = true;
+		});
+
+		running = undefined;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		expect(stopped).toBe(false);
+
+		answerRefresh();
+		await stopping;
+
+		// The file holds the token that refresh brought, not one half-way spent.
+		const reopened = signInFixture({
+			path: env.DISCORD_RYZOME_DB_PATH,
+			server: install.server,
+		});
+
+		expect(reopened.connection.status(GUILD_ID).state).toBe("connected");
+		expect(await reopened.connection.accessToken(GUILD_ID)).toBe(
+			"made-up-access-token-3",
+		);
+		expect(refreshes(install).map((sent) => sent.fields.refresh_token)).toEqual(
+			["made-up-refresh-token-1", "made-up-refresh-token-2"],
+		);
 	});
 });

@@ -48,6 +48,8 @@ interface Approval {
 /** How the fake treats its next request. */
 interface NextRequest {
 	failure?: Failure;
+	/** The request is handled at once. Its answer waits for this. */
+	answerHeld?: Promise<void>;
 }
 
 /** What the fake grants at the next sign-in. A test changes it to grant less. */
@@ -145,8 +147,10 @@ export function fakeSignInServer() {
 
 	const send: typeof fetch = async (input, init) => {
 		const failure = outage.on ? "unreachable" : next.failure;
+		const { answerHeld } = next;
 
 		next.failure = undefined;
+		next.answerHeld = undefined;
 
 		if (failure === "unreachable") {
 			throw fetchFailure("ECONNREFUSED", "connect");
@@ -171,6 +175,8 @@ export function fakeSignInServer() {
 
 		if (failure === "lost") throw fetchFailure("UND_ERR_SOCKET", "read");
 
+		await answerHeld;
+
 		return response;
 	};
 
@@ -183,6 +189,19 @@ export function fakeSignInServer() {
 		/** Makes the next request fail in the given way. */
 		failNext(failure: Failure) {
 			next.failure = failure;
+		},
+		/**
+		 * Handles the next request at once and keeps its answer back until the
+		 * returned function is called: a call that is under way.
+		 */
+		holdNextAnswer(): () => void {
+			let send = () => {};
+
+			next.answerHeld = new Promise<void>((resolve) => {
+				send = resolve;
+			});
+
+			return () => send();
 		},
 		/** What a person's approval of a sign-in link sends back to the callback. */
 		approve(link: string): Approval {
@@ -274,6 +293,14 @@ export function signInFixture(options: FixtureOptions = {}) {
 		connection,
 		signIn,
 	};
+}
+
+/**
+ * Lets everything that can run now run to its next wait. The stand-ins answer
+ * without a timer, so one turn of the event loop is enough.
+ */
+export function quiet(): Promise<void> {
+	return new Promise((resolve) => setImmediate(resolve));
 }
 
 /** Starts a sign-in and returns what the callback would receive, unsent. */

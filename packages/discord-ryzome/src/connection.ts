@@ -3,6 +3,7 @@ import type { GrantStore } from "./grant-store.js";
 import type { Logger } from "./log.js";
 import {
 	createPendingSignIns,
+	type PendingSignIn,
 	type PendingSignIns,
 } from "./pending-sign-ins.js";
 import {
@@ -55,7 +56,9 @@ export type SignInOutcome =
 	| "exchange-failed"
 	/** Ryzome granted less than the bot needs. */
 	| "partial"
-	/** The account that signed in cannot open this server's stories. */
+	/** Ryzome granted more than the bot asked for. */
+	| "excess"
+	/** The account that signed in does not own this server's stories. */
 	| "different-account"
 	/** Ryzome could not be asked whether the account owns the stories. */
 	| "unverified"
@@ -68,7 +71,10 @@ export type SignInOutcome =
  */
 export type RevokeOutcome = "revoked" | "not-confirmed" | "nothing-to-revoke";
 
-/** Whether a fresh access token can read one of the server's story bundles. */
+/**
+ * Whether the account behind a fresh access token owns one of the server's
+ * story bundles. Being able to read it is not enough.
+ */
 export type AccountCheck = (
 	accessToken: string,
 	bundleId: string,
@@ -93,6 +99,7 @@ export interface RyzomeConnection {
 	/**
 	 * Cancels the sign-in at Ryzome, then deletes the grant and the server's
 	 * story records. The bot's own records go even when Ryzome does not answer.
+	 * A sign-in link that is open stops working at once.
 	 */
 	disconnect(guildId: string): Promise<RevokeOutcome>;
 	/**
@@ -128,20 +135,35 @@ interface CompleteGrant {
 }
 
 /**
- * The parts of a grant the bot keeps, or nothing when Ryzome granted less
- * than the bot asked for: a scope is missing, none is named, or there is no
- * refresh token.
+ * How the scopes Ryzome granted compare with the ones the bot asks for. Only
+ * exactly those are kept: fewer cannot do the work, and more is access nobody
+ * was asked to approve.
  */
-function completeGrant(issued: IssuedTokens): CompleteGrant | undefined {
-	const { refreshToken, scope } = issued;
-
-	if (refreshToken === undefined || scope === undefined) return undefined;
-
+function grantedScopes(scope: string): "exact" | "partial" | "excess" {
 	const granted = new Set(scope.split(" "));
 
-	return REQUESTED_SCOPES.every((wanted) => granted.has(wanted))
-		? { refreshToken, scope }
-		: undefined;
+	if (!REQUESTED_SCOPES.every((wanted) => granted.has(wanted))) {
+		return "partial";
+	}
+
+	return granted.size === REQUESTED_SCOPES.length ? "exact" : "excess";
+}
+
+/**
+ * The parts of a grant the bot keeps, or why it keeps nothing. A grant is
+ * partial when a scope is missing, none is named, or there is no refresh
+ * token.
+ */
+function completeGrant(
+	issued: IssuedTokens,
+): CompleteGrant | "partial" | "excess" {
+	const { refreshToken, scope } = issued;
+
+	if (refreshToken === undefined || scope === undefined) return "partial";
+
+	const granted = grantedScopes(scope);
+
+	return granted === "exact" ? { refreshToken, scope } : granted;
 }
 
 function failureFields(cause: unknown) {
@@ -159,6 +181,10 @@ function failureFields(cause: unknown) {
  * marked in the file before the token leaves, and a refresh whose answer was
  * lost is never tried again: the grant is marked broken and someone signs in
  * once more. The one exception is a request that provably never left.
+ *
+ * Finishing a sign-in, disconnecting and ending a grant take turns for each
+ * server, in the order they were asked for. So none of them sees a grant that
+ * another is halfway through storing or removing.
  */
 export function createRyzomeConnection(
 	settings: ConnectionSettings,
@@ -231,6 +257,21 @@ export function createRyzomeConnection(
 			throw new NotConnectedError();
 		}
 
+		// A refresh brings back the permissions the grant had. Fewer means the
+		// approval was narrowed at Ryzome, and more was never asked for. Either
+		// way the new tokens are cancelled and someone signs in again.
+		if (issued.scope !== undefined && grantedScopes(issued.scope) !== "exact") {
+			await discard(issued);
+			grants.markBroken(guildId);
+			logger.error("grant_refresh", {
+				outcome: "broken",
+				stage: "scope",
+				guildId,
+			});
+
+			throw new NotConnectedError();
+		}
+
 		// The new refresh token is in the file before anything uses the new
 		// access token. Without a new one, the old one is still good.
 		let stored = false;
@@ -286,6 +327,30 @@ export function createRyzomeConnection(
 		await refreshes.get(guildId)?.catch(() => {});
 	};
 
+	const turns = new Map<string, Promise<void>>();
+
+	/** Runs a change to one server's sign-in once every earlier one has ended. */
+	const inTurn = <Result>(
+		guildId: string,
+		change: () => Promise<Result>,
+	): Promise<Result> => {
+		const result = (turns.get(guildId) ?? Promise.resolve()).then(change);
+
+		// What the next change waits on. It never fails, whatever this one did.
+		const ended = result
+			.then(
+				() => {},
+				() => {},
+			)
+			.then(() => {
+				if (turns.get(guildId) === ended) turns.delete(guildId);
+			});
+
+		turns.set(guildId, ended);
+
+		return result;
+	};
+
 	const revokeAtRyzome = async (guildId: string): Promise<RevokeOutcome> => {
 		const grant = grants.find(guildId);
 
@@ -314,6 +379,89 @@ export function createRyzomeConnection(
 		logger.info("sign_in", { outcome, guildId });
 
 		return outcome;
+	};
+
+	/** Trades the code for tokens and stores the grant, when everything holds. */
+	const finishSignIn = async (
+		signIn: PendingSignIn,
+		code: string,
+	): Promise<SignInOutcome> => {
+		const { guildId } = signIn;
+
+		let issued: IssuedTokens;
+
+		try {
+			issued = await oauth.exchangeCode(code, signIn.verifier);
+		} catch (cause) {
+			logger.error("sign_in", {
+				outcome: "exchange-failed",
+				...failureFields(cause),
+				guildId,
+			});
+
+			return "exchange-failed";
+		}
+
+		const complete = completeGrant(issued);
+
+		if (complete === "partial" || complete === "excess") {
+			await discard(issued);
+
+			return report(complete, guildId);
+		}
+
+		// With stories on record, the new sign-in must come from the account
+		// that owns them. Another account's sign-in would leave every older
+		// post unusable. Nothing of the earlier sign-in is touched until this
+		// has passed.
+		const bundleId = stories.newestBundleId(guildId);
+
+		if (bundleId !== undefined) {
+			const account = await checkAccount(issued.accessToken, bundleId);
+
+			if (account !== "same") {
+				await discard(issued);
+
+				return report(
+					account === "different" ? "different-account" : "unverified",
+					guildId,
+				);
+			}
+		}
+
+		await settleRefresh(guildId);
+
+		const earlier = grants.find(guildId);
+
+		// Only a token that is certainly unspent is sent for cancelling. A
+		// spent one would take the new sign-in down with it.
+		const earlierToken =
+			earlier?.state === "connected"
+				? seal.open(guildId, earlier.sealedRefreshToken)
+				: undefined;
+
+		try {
+			grants.save({
+				guildId,
+				sealedRefreshToken: seal.seal(guildId, complete.refreshToken),
+				keyVersion: TOKEN_KEY_VERSION,
+				scope: complete.scope,
+				connectedBy: signIn.memberId,
+				connectedAt: new Date(now()).toISOString(),
+			});
+		} catch {
+			await discard(issued);
+
+			return report("storage-failed", guildId);
+		}
+
+		hold(guildId, issued);
+
+		if (earlierToken !== undefined) {
+			await oauth.revoke(earlierToken, "refresh_token").catch(() => {});
+		}
+
+		return report("connected", guildId);
 	};
 
 	return {
@@ -369,7 +517,9 @@ export function createRyzomeConnection(
 					? pending.take(state)
 					: undefined;
 
-			if (!signIn) return report("expired");
+			// Nothing is logged for a link the bot does not know. Anyone can send
+			// such a request, as often as they like.
+			if (!signIn) return "expired";
 
 			const { guildId } = signIn;
 			const [issuer, ...otherIssuers] = query.getAll("iss");
@@ -384,106 +534,43 @@ export function createRyzomeConnection(
 				return report("declined", guildId);
 			}
 
-			let issued: IssuedTokens;
-
-			try {
-				issued = await oauth.exchangeCode(code, signIn.verifier);
-			} catch (cause) {
-				logger.error("sign_in", {
-					outcome: "exchange-failed",
-					...failureFields(cause),
-					guildId,
-				});
-
-				return "exchange-failed";
-			}
-
-			const complete = completeGrant(issued);
-
-			if (!complete) {
-				await discard(issued);
-
-				return report("partial", guildId);
-			}
-
-			// With stories on record, the new sign-in must be able to open them.
-			// Another account's sign-in would leave every older post unusable.
-			const bundleId = stories.newestBundleId(guildId);
-
-			if (bundleId !== undefined) {
-				const account = await checkAccount(issued.accessToken, bundleId);
-
-				if (account !== "same") {
-					await discard(issued);
-
-					return report(
-						account === "different" ? "different-account" : "unverified",
-						guildId,
-					);
-				}
-			}
-
-			await settleRefresh(guildId);
-
-			const earlier = grants.find(guildId);
-
-			// Only a token that is certainly unspent is sent for cancelling. A
-			// spent one would take the new sign-in down with it.
-			const earlierToken =
-				earlier?.state === "connected"
-					? seal.open(guildId, earlier.sealedRefreshToken)
-					: undefined;
-
-			try {
-				grants.save({
-					guildId,
-					sealedRefreshToken: seal.seal(guildId, complete.refreshToken),
-					keyVersion: TOKEN_KEY_VERSION,
-					scope: complete.scope,
-					connectedBy: signIn.memberId,
-					connectedAt: new Date(now()).toISOString(),
-				});
-			} catch {
-				await discard(issued);
-
-				return report("storage-failed", guildId);
-			}
-
-			hold(guildId, issued);
-
-			if (earlierToken !== undefined) {
-				await oauth.revoke(earlierToken, "refresh_token").catch(() => {});
-			}
-
-			return report("connected", guildId);
+			// From here on the sign-in has its turn. A disconnect asked for later
+			// waits for it, and then removes what it stored.
+			return inTurn(guildId, () => finishSignIn(signIn, code));
 		},
 
-		async disconnect(guildId) {
-			await settleRefresh(guildId);
-
-			const outcome = await revokeAtRyzome(guildId);
-
-			grants.remove(guildId);
-			stories.forgetGuild(guildId);
-			absences.clear(guildId);
-			accessTokens.delete(guildId);
+		disconnect(guildId) {
+			// A link that is open now stops working now, not when the turn comes.
 			pending.cancel(guildId);
-			logger.info("disconnect", { outcome, guildId });
 
-			return outcome;
+			return inTurn(guildId, async () => {
+				await settleRefresh(guildId);
+
+				const outcome = await revokeAtRyzome(guildId);
+
+				grants.remove(guildId);
+				stories.forgetGuild(guildId);
+				absences.clear(guildId);
+				accessTokens.delete(guildId);
+				logger.info("disconnect", { outcome, guildId });
+
+				return outcome;
+			});
 		},
 
-		async endGrant(guildId) {
-			await settleRefresh(guildId);
+		endGrant(guildId) {
+			return inTurn(guildId, async () => {
+				await settleRefresh(guildId);
 
-			const outcome = await revokeAtRyzome(guildId);
+				const outcome = await revokeAtRyzome(guildId);
 
-			if (outcome === "revoked") {
-				grants.remove(guildId);
-				accessTokens.delete(guildId);
-			}
+				if (outcome === "revoked") {
+					grants.remove(guildId);
+					accessTokens.delete(guildId);
+				}
 
-			return outcome;
+				return outcome;
+			});
 		},
 
 		async keepAlive(guildId) {

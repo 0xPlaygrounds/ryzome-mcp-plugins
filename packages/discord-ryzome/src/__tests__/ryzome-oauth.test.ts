@@ -1,5 +1,5 @@
 import { type AddressInfo, createServer } from "node:net";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createRyzomeOAuth,
 	neverLeftTheBot,
@@ -40,6 +40,10 @@ async function closedPort(): Promise<number> {
 	return port;
 }
 
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 describe("createRyzomeOAuth", () => {
 	it("keeps Ryzome's answer out of the error when a call is refused", async () => {
 		const send = vi
@@ -62,6 +66,38 @@ describe("createRyzomeOAuth", () => {
 		});
 		expect(error.message).not.toContain("made-up");
 		expect(send.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
+	});
+
+	it("gives a call ten seconds, and counts no answer by then as a lost one", async () => {
+		const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+
+		// The limit is asked for in full and served short, so the test is quick.
+		const limit = vi
+			.spyOn(AbortSignal, "timeout")
+			.mockImplementation(() => realTimeout(20));
+
+		// Never answers, and gives up the way `fetch` does when its signal fires.
+		const send: typeof fetch = (_input, init) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(init.signal?.reason),
+				);
+			});
+
+		const oauth = oauthWith(send);
+
+		for (const call of [
+			oauth.refresh("made-up-refresh-token"),
+			oauth.exchangeCode("made-up-code", "made-up-verifier"),
+			oauth.revoke("made-up-refresh-token", "refresh_token"),
+		]) {
+			expect(await failureOf(call)).toMatchObject({
+				status: 0,
+				neverSent: false,
+			});
+		}
+
+		expect(limit.mock.calls).toEqual([[10_000], [10_000], [10_000]]);
 	});
 
 	it("counts an answer it cannot read as a failed call", async () => {

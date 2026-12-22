@@ -26,7 +26,8 @@ export type DiscordOperation =
 	| "getStoryForum"
 	| "createStoryPost"
 	| "editReply"
-	| "listGuilds";
+	| "listGuilds"
+	| "getApplication";
 
 /** Carries the failing call and its status. Discord's response body is not kept. */
 export class DiscordApiError extends Error {
@@ -45,6 +46,14 @@ export class DiscordApiError extends Error {
 	}
 }
 
+/** The bot token belongs to another Discord application than the configured one. */
+export class ForeignTokenError extends Error {
+	constructor() {
+		super("The bot token belongs to another Discord application");
+		this.name = "ForeignTokenError";
+	}
+}
+
 export interface StoryPost {
 	name: string;
 	content: string;
@@ -54,6 +63,11 @@ export interface StoryPost {
 export interface DiscordApi {
 	/** Replaces the server's commands for this app with the bot's own. */
 	registerGuildCommands(): Promise<void>;
+	/**
+	 * Confirms that the bot token is this application's own. Throws
+	 * `ForeignTokenError` when Discord says it belongs to another one.
+	 */
+	confirmOwnToken(): Promise<void>;
 	/** The IDs of every server the bot is in. */
 	listGuildIds(): Promise<string[]>;
 	/** The ID of a forum tag the bot is allowed to apply, matched by name. */
@@ -90,6 +104,8 @@ const forumChannelSchema = z.object({
 });
 
 const createdPostSchema = z.object({ id: z.string().regex(/^\d{17,20}$/) });
+
+const applicationSchema = z.object({ id: z.string() });
 
 const guildListSchema = z.array(
 	z.object({ id: z.string().regex(/^\d{17,20}$/) }),
@@ -177,6 +193,21 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 
 					await sleep(attempt * 1000);
 				}
+			}
+		},
+
+		async confirmOwnToken() {
+			const response = await request({
+				operation: "getApplication",
+				method: "GET",
+				path: "/applications/@me",
+				withBotToken: true,
+			});
+
+			const application = applicationSchema.parse(await response.json());
+
+			if (application.id !== settings.applicationId) {
+				throw new ForeignTokenError();
 			}
 		},
 

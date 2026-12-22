@@ -1,7 +1,8 @@
 import { RyzomeApiError } from "@ryzome-ai/ryzome-core";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RyzomeConnection } from "../connection.js";
 import {
+	ACCOUNT_CHECK_TIMEOUT_MS,
 	createAccountCheck,
 	createSignedInGateway,
 } from "../ryzome-gateway.js";
@@ -83,9 +84,19 @@ describe("createSignedInGateway", () => {
 });
 
 describe("createAccountCheck", () => {
-	it("tells the stories' own account from another one and from no answer", async () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("counts only the bundle's owner as the stories' own account", async () => {
 		const getDocument = vi
 			.fn()
+			.mockResolvedValueOnce({ permissions: "owner" })
+			// Shared with the account, by invite or by link: it can read the
+			// bundle, and with "edit" even change its contents.
+			.mockResolvedValueOnce({ permissions: "read" })
+			.mockResolvedValueOnce({ permissions: "comment" })
+			.mockResolvedValueOnce({ permissions: "edit" })
 			.mockResolvedValueOnce({})
 			.mockRejectedValueOnce(apiError(404))
 			.mockRejectedValueOnce(apiError(403))
@@ -96,7 +107,7 @@ describe("createAccountCheck", () => {
 		const check = createAccountCheck(clientFor);
 		const answers: string[] = [];
 
-		for (let call = 0; call < 5; call += 1) {
+		for (let call = 0; call < 9; call += 1) {
 			answers.push(await check("made-up-access-token", BUNDLE_ID));
 		}
 
@@ -104,10 +115,35 @@ describe("createAccountCheck", () => {
 			"same",
 			"different",
 			"different",
+			"different",
+			"unknown",
+			"different",
+			"different",
 			"unknown",
 			"unknown",
 		]);
 		expect(clientFor).toHaveBeenCalledWith("made-up-access-token");
 		expect(getDocument).toHaveBeenCalledWith(BUNDLE_ID);
+	});
+
+	it("stops waiting for Ryzome at the time limit, and then does not know", async () => {
+		vi.useFakeTimers();
+
+		const getDocument = vi.fn().mockReturnValue(new Promise(() => {}));
+		const check = createAccountCheck(() => ({ getDocument }));
+		const answers: string[] = [];
+
+		const asked = check("made-up-access-token", BUNDLE_ID).then((answer) =>
+			answers.push(answer),
+		);
+
+		await vi.advanceTimersByTimeAsync(ACCOUNT_CHECK_TIMEOUT_MS - 1);
+
+		expect(answers).toEqual([]);
+
+		await vi.advanceTimersByTimeAsync(1);
+		await asked;
+
+		expect(answers).toEqual(["unknown"]);
 	});
 });

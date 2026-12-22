@@ -85,6 +85,38 @@ describe("GET /oauth/callback", () => {
 		expect((await fetch(`${url}/oauth/callback`)).status).toBe(200);
 	});
 
+	it("is answered before the server stops, when a sign-in is under way", async () => {
+		let finish = (_outcome: SignInOutcome) => {};
+
+		const { completeSignIn, url } = await startServer("connected");
+
+		completeSignIn.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+
+		const answered = fetch(`${url}/oauth/callback?state=made-up-state`);
+
+		await vi.waitFor(() => expect(completeSignIn).toHaveBeenCalledOnce());
+
+		let stopped = false;
+
+		const stopping = running?.close(5000).then(() => {
+			stopped = true;
+		});
+
+		running = undefined;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		expect(stopped).toBe(false);
+
+		finish("connected");
+
+		expect((await answered).status).toBe(200);
+		await stopping;
+	});
+
 	it("answers 200 only for a finished sign-in", () => {
 		const outcomes: SignInOutcome[] = [
 			"expired",
@@ -92,6 +124,7 @@ describe("GET /oauth/callback", () => {
 			"declined",
 			"exchange-failed",
 			"partial",
+			"excess",
 			"different-account",
 			"unverified",
 			"storage-failed",

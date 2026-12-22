@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	KEEP_ALIVE_AFTER_MS,
 	NotConnectedError,
@@ -16,6 +16,7 @@ import {
 	FULL_SCOPE,
 	ISSUER,
 	OTHER_TOKEN_KEY,
+	quiet,
 	START_TIME,
 	signInFixture,
 } from "./sign-in-support.js";
@@ -206,6 +207,36 @@ describe("signing in", () => {
 		},
 	);
 
+	it("refuses a grant with more permissions than it asked for, at sign-in and at a refresh, and cancels it", async () => {
+		const fixture = signInFixture();
+		const more = `${FULL_SCOPE} made-up:extra`;
+
+		fixture.server.grant.scope = more;
+
+		expect((await fixture.signIn()).outcome).toBe("excess");
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-1",
+			"made-up-refresh-token-1",
+		]);
+		expect(fixture.connection.status(GUILD_ID)).toEqual({
+			state: "not-connected",
+		});
+
+		fixture.server.grant.scope = FULL_SCOPE;
+		await fixture.signIn();
+		fixture.server.grant.scope = more;
+		fixture.clock.now += TOKEN_LIFE_MS;
+
+		await expect(
+			fixture.connection.accessToken(GUILD_ID),
+		).rejects.toBeInstanceOf(NotConnectedError);
+		expect(fixture.server.revoked.slice(2)).toEqual([
+			"made-up-access-token-3",
+			"made-up-refresh-token-3",
+		]);
+		expect(fixture.connection.status(GUILD_ID)).toEqual({ state: "broken" });
+	});
+
 	it("stores nothing when the person declines or Ryzome refuses the code", async () => {
 		const fixture = signInFixture();
 		const declined = approvedSignIn(fixture);
@@ -248,7 +279,7 @@ describe("signing in", () => {
 		expect(fixture.connection.startSignIn(GUILD_ID, MEMBER_ID)).toBeDefined();
 	});
 
-	it("refuses a sign-in by an account that cannot open the server's stories", async () => {
+	it("refuses a sign-in by an account that does not own the server's stories, and leaves the working one alone", async () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
@@ -295,6 +326,48 @@ describe("signing in", () => {
 		expect(fixture.server.isLive("made-up-refresh-token-2")).toBe(true);
 		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
 			"made-up-access-token-2",
+		);
+	});
+
+	it("cancels the tokens of a sign-in it could not store, and leaves the working one alone", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+		vi.spyOn(fixture.grants, "save").mockImplementationOnce(() => {
+			throw new Error("made-up disk failure");
+		});
+
+		expect((await fixture.signIn()).outcome).toBe("storage-failed");
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-2",
+			"made-up-refresh-token-2",
+		]);
+		expect(fixture.server.isLive("made-up-refresh-token-1")).toBe(true);
+		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
+			"made-up-access-token-1",
+		);
+	});
+
+	it("waits for a refresh under way, then replaces the grant that refresh stored", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+		fixture.clock.now += TOKEN_LIFE_MS;
+
+		const answerRefresh = fixture.server.holdNextAnswer();
+		const refreshed = fixture.connection.accessToken(GUILD_ID);
+		const signedIn = fixture.signIn();
+
+		await quiet();
+		answerRefresh();
+
+		expect(await refreshed).toBe("made-up-access-token-2");
+		expect((await signedIn).outcome).toBe("connected");
+		expect(fixture.connection.status(GUILD_ID).state).toBe("connected");
+		// The token the refresh brought is cancelled. The spent one is sent nowhere.
+		expect(fixture.server.revoked).toEqual(["made-up-refresh-token-2"]);
+		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
+			"made-up-access-token-3",
 		);
 	});
 });
@@ -465,6 +538,25 @@ describe("refreshing", () => {
 		expect(fixture.server.isLive("made-up-refresh-token-3")).toBe(true);
 	});
 
+	it("ends the sign-in and cancels the new tokens when a refresh cannot be stored", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+		fixture.clock.now += TOKEN_LIFE_MS;
+		vi.spyOn(fixture.grants, "completeRefresh").mockImplementationOnce(() => {
+			throw new Error("made-up disk failure");
+		});
+
+		await expect(
+			fixture.connection.accessToken(GUILD_ID),
+		).rejects.toBeInstanceOf(NotConnectedError);
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-2",
+			"made-up-refresh-token-2",
+		]);
+		expect(fixture.connection.status(GUILD_ID)).toEqual({ state: "broken" });
+	});
+
 	it("refreshes an idle sign-in once a week has passed, and not before", async () => {
 		const fixture = signInFixture();
 
@@ -526,6 +618,26 @@ describe("disconnecting", () => {
 		);
 	});
 
+	it("leaves nothing of the sign-in in the file", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+
+		const sealed = Buffer.from(
+			fixture.grants.find(GUILD_ID)?.sealedRefreshToken ?? [],
+		);
+
+		expect(sealed.byteLength).toBeGreaterThan(28);
+		expect(storedBytes(fixture.path).includes(sealed)).toBe(true);
+		expect(storedBytes(fixture.path).includes(MEMBER_ID)).toBe(true);
+
+		await fixture.connection.disconnect(GUILD_ID);
+
+		// A deleted row is overwritten, not only unlinked.
+		expect(storedBytes(fixture.path).includes(sealed)).toBe(false);
+		expect(storedBytes(fixture.path).includes(MEMBER_ID)).toBe(false);
+	});
+
 	it("still clears both tables when Ryzome cannot be reached, and reports that", async () => {
 		const fixture = signInFixture();
 
@@ -568,7 +680,129 @@ describe("disconnecting", () => {
 	});
 });
 
+describe("changes that overlap", () => {
+	it.each(["disconnect", "endGrant"] as const)(
+		"%s waits for a refresh under way, and cancels the token that refresh brought",
+		async (ending) => {
+			const fixture = signInFixture();
+
+			await fixture.signIn();
+			fixture.clock.now += TOKEN_LIFE_MS;
+
+			const answerRefresh = fixture.server.holdNextAnswer();
+			const refreshed = fixture.connection.accessToken(GUILD_ID);
+			const ended = fixture.connection[ending](GUILD_ID);
+
+			await quiet();
+
+			// The token that is on its way to Ryzome is not sent a second time.
+			expect(fixture.server.revoked).toEqual([]);
+
+			answerRefresh();
+
+			expect(await refreshed).toBe("made-up-access-token-2");
+			expect(await ended).toBe("revoked");
+			expect(fixture.server.revoked).toEqual([
+				"made-up-access-token-2",
+				"made-up-refresh-token-2",
+			]);
+			expect(fixture.grants.find(GUILD_ID)).toBeUndefined();
+		},
+	);
+
+	it("a disconnect makes a sign-in link that is still open stop working", async () => {
+		const fixture = signInFixture();
+		const open = approvedSignIn(fixture);
+
+		await fixture.connection.disconnect(GUILD_ID);
+
+		expect(
+			await fixture.connection.completeSignIn(
+				callbackQuery({ code: open.code, state: open.state }),
+			),
+		).toBe("expired");
+		expect(fixture.server.requests).toEqual([]);
+		expect(fixture.connection.status(GUILD_ID)).toEqual({
+			state: "not-connected",
+		});
+	});
+
+	it("a disconnect asked for while a sign-in is being finished waits, then removes that sign-in too", async () => {
+		const fixture = signInFixture();
+		const answerExchange = fixture.server.holdNextAnswer();
+		const signedIn = fixture.signIn();
+		const disconnected = fixture.connection.disconnect(GUILD_ID);
+
+		await quiet();
+
+		expect(fixture.logLines.join("\n")).not.toContain('"event":"disconnect"');
+
+		answerExchange();
+
+		expect((await signedIn).outcome).toBe("connected");
+		// The reply says what happened: there was a sign-in, and it is cancelled.
+		expect(await disconnected).toBe("revoked");
+		expect(fixture.connection.status(GUILD_ID)).toEqual({
+			state: "not-connected",
+		});
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-1",
+			"made-up-refresh-token-1",
+		]);
+		expect(fixture.server.isLive("made-up-refresh-token-1")).toBe(false);
+	});
+
+	it("a sign-in that lands while a disconnect waits for Ryzome is stored after it, and stays", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+
+		const answerRevoke = fixture.server.holdNextAnswer();
+		const disconnected = fixture.connection.disconnect(GUILD_ID);
+
+		await quiet();
+
+		// A link made after the disconnect was asked for.
+		const signedIn = fixture.signIn();
+
+		await quiet();
+
+		expect(
+			fixture.server.requestsTo("token", "authorization_code"),
+		).toHaveLength(1);
+
+		answerRevoke();
+
+		expect(await disconnected).toBe("revoked");
+		expect((await signedIn).outcome).toBe("connected");
+		expect(fixture.connection.status(GUILD_ID).state).toBe("connected");
+		// Every token Ryzome still honours is one the bot has on record.
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-1",
+			"made-up-refresh-token-1",
+		]);
+		expect(fixture.server.isLive("made-up-refresh-token-2")).toBe(true);
+		expect(await fixture.connection.accessToken(GUILD_ID)).toBe(
+			"made-up-access-token-2",
+		);
+	});
+});
+
 describe("the log", () => {
+	it("gets no line for a callback that names no sign-in link the bot knows", async () => {
+		const fixture = signInFixture();
+
+		for (const query of [
+			callbackQuery({ code: "made-up-code", state: "made-up-state" }),
+			callbackQuery({ code: "made-up-code" }),
+			new URLSearchParams(),
+		]) {
+			expect(await fixture.connection.completeSignIn(query)).toBe("expired");
+		}
+
+		expect(fixture.logLines).toEqual([]);
+	});
+
 	it("holds no token, code, state, PKCE value or member ID after every kind of sign-in event", async () => {
 		const fixture = signInFixture();
 		const first = await fixture.signIn();

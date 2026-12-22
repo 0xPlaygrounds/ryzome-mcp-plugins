@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { signInGuildCommands } from "../commands.js";
-import { createDiscordApi, DiscordApiError } from "../discord-api.js";
+import {
+	createDiscordApi,
+	DiscordApiError,
+	ForeignTokenError,
+} from "../discord-api.js";
 
 // Made-up IDs and token: none belongs to a real application or server.
 const settings = {
@@ -55,6 +59,32 @@ describe("createDiscordApi", () => {
 
 		await expect(api.listGuildIds()).rejects.toBeInstanceOf(DiscordApiError);
 		await expect(api.listGuildIds()).rejects.toThrow();
+	});
+
+	it("accepts the bot token only when Discord says it is this application's own", async () => {
+		const send = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json({ id: settings.applicationId }))
+			.mockResolvedValueOnce(Response.json({ id: "500000000000000009" }))
+			.mockResolvedValueOnce(Response.json({ code: 0 }, { status: 401 }));
+
+		const api = createDiscordApi({ ...settings, fetch: send });
+
+		await expect(api.confirmOwnToken()).resolves.toBeUndefined();
+		await expect(api.confirmOwnToken()).rejects.toBeInstanceOf(
+			ForeignTokenError,
+		);
+		await expect(api.confirmOwnToken()).rejects.toMatchObject({
+			operation: "getApplication",
+			status: 401,
+		});
+
+		const [url, init] = send.mock.calls[0] ?? [];
+
+		expect(String(url)).toBe("https://discord.com/api/v10/applications/@me");
+		expect(new Headers(init?.headers).get("Authorization")).toBe(
+			"Bot made-up-bot-token",
+		);
 	});
 
 	it("registers /ryzome only when given the sign-in commands", async () => {

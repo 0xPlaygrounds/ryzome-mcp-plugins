@@ -32,6 +32,8 @@ export interface BotSettings {
 	onStep?: (step: string) => void;
 	/** Used for Discord and for Ryzome's sign-in service. */
 	fetch?: typeof fetch;
+	/** The wait between attempts to register the commands. */
+	sleep?: (milliseconds: number) => Promise<void>;
 }
 
 export interface RunningBot {
@@ -92,6 +94,7 @@ async function serve(
 		storyForumChannelId: config.storyForumChannelId,
 		commands: credential.mode === "signIn" ? signInGuildCommands : undefined,
 		fetch: settings.fetch,
+		sleep: settings.sleep,
 	});
 
 	let ryzome: RyzomeGateway;
@@ -196,6 +199,12 @@ async function serve(
 		return true;
 	};
 
+	// The token must be this application's own. With another application's
+	// token Discord would list that application's servers, and the hourly
+	// check would take this server's absence from them for a removal.
+	settings.onStep?.("check-token");
+	await discord.confirmOwnToken();
+
 	// A wrong token fails here, before the service reports healthy, so it
 	// shows up as a failed deploy and not as silent commands. So does a server
 	// the bot is not in, unless there is something of that server's to clean up.
@@ -210,6 +219,7 @@ async function serve(
 
 	const removalCheck = createRemovalCheck({
 		guildId,
+		confirmOwnToken: () => discord.confirmOwnToken(),
 		listGuildIds: () => discord.listGuildIds(),
 		absences,
 		stories: store,

@@ -45,22 +45,57 @@ export function createSignedInGateway(
 	};
 }
 
+/** How long Ryzome may take to say who owns a bundle. */
+export const ACCOUNT_CHECK_TIMEOUT_MS = 10_000;
+
+type AccountAnswer = Awaited<ReturnType<AccountCheck>>;
+
 /**
  * Tells whether the account behind a fresh access token owns the server's
- * stories, by reading one of their bundles. It needs no name and no email.
+ * stories, by asking Ryzome for one of their bundles. It needs no name and no
+ * email, and nothing is stored.
+ *
+ * Being able to read the bundle proves nothing: Ryzome lets everyone a bundle
+ * is shared with read it, by invite or by link. Only the account that owns it
+ * is told "owner", and only that answer counts as the same account. No clear
+ * answer inside the time limit counts as not knowing.
  */
 export function createAccountCheck(
 	clientFor: RyzomeClientFactory<Pick<RyzomeClient, "getDocument">>,
 ): AccountCheck {
-	return async (accessToken, bundleId) => {
+	const ask = async (
+		accessToken: string,
+		bundleId: string,
+	): Promise<AccountAnswer> => {
 		try {
-			await clientFor(accessToken).getDocument(bundleId);
+			const bundle = await clientFor(accessToken).getDocument(bundleId);
 
-			return "same";
+			switch (bundle.permissions) {
+				case "owner":
+					return "same";
+				case "read":
+				case "comment":
+				case "edit":
+					return "different";
+				default:
+					return "unknown";
+			}
 		} catch (cause) {
 			const status = cause instanceof RyzomeApiError ? cause.status : 0;
 
 			return status === 403 || status === 404 ? "different" : "unknown";
 		}
+	};
+
+	return (accessToken, bundleId) => {
+		let timer: NodeJS.Timeout | undefined;
+
+		const tooLate = new Promise<AccountAnswer>((resolve) => {
+			timer = setTimeout(() => resolve("unknown"), ACCOUNT_CHECK_TIMEOUT_MS);
+		});
+
+		return Promise.race([ask(accessToken, bundleId), tooLate]).finally(() => {
+			clearTimeout(timer);
+		});
 	};
 }

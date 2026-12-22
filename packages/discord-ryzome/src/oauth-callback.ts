@@ -41,15 +41,20 @@ const PAGES: Record<SignInOutcome, PageText> = {
 		heading: "The bot needs every permission it asked for",
 		body: `Some were switched off, so nothing was connected. ${RUN_CONNECT_AGAIN} Leave every permission on.`,
 	},
+	excess: {
+		status: 502,
+		heading: "Ryzome granted more than the bot asked for",
+		body: `The bot keeps only the permissions it asks for, so nothing was connected and what was granted is cancelled. ${RUN_CONNECT_AGAIN}`,
+	},
 	"different-account": {
 		status: 409,
-		heading: "This account can't open this server's stories",
-		body: "Nothing was changed. Sign in with the Ryzome account that holds the stories. If their newest bundle was deleted in Ryzome, or you want to move to another account, run /ryzome disconnect first: the bot then forgets the older posts.",
+		heading: "This account doesn't own this server's stories",
+		body: "Nothing was changed. Sign in with the Ryzome account that owns the stories. An account they are only shared with doesn't count. If their newest bundle was deleted in Ryzome, or you want to move to another account, run /ryzome disconnect first: the bot then forgets the older posts.",
 	},
 	unverified: {
 		status: 502,
 		heading: "Ryzome couldn't be checked",
-		body: `The bot couldn't confirm that this account holds this server's stories, so nothing was changed. ${RUN_CONNECT_AGAIN}`,
+		body: `The bot couldn't confirm that this account owns this server's stories, so nothing was changed. ${RUN_CONNECT_AGAIN}`,
 	},
 	"storage-failed": {
 		status: 500,

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createAbsenceStore } from "../absence-store.js";
 import type { RyzomeConnection } from "../connection.js";
-import { DiscordApiError } from "../discord-api.js";
+import { DiscordApiError, ForeignTokenError } from "../discord-api.js";
 import { createLogger } from "../log.js";
 import { openRecords } from "../records.js";
 import {
@@ -28,6 +28,7 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 	const clock = { now: START_TIME };
 	const logLines: string[] = [];
 	const listGuildIds = vi.fn<() => Promise<string[]>>();
+	const confirmOwnToken = vi.fn<() => Promise<void>>().mockResolvedValue();
 
 	const connection = {
 		endGrant: vi
@@ -45,6 +46,7 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 
 	const check = createRemovalCheck({
 		guildId: GUILD_ID,
+		confirmOwnToken,
 		listGuildIds,
 		absences,
 		stories,
@@ -84,7 +86,25 @@ function checkFixture(mode: "signIn" | "apiKey" = "signIn", path?: string) {
 	const hasStory = () =>
 		stories.findBundleId(GUILD_ID, STORY_THREAD_ID) === BUNDLE_ID;
 
-	return { file, absences, clock, logLines, connection, runWith, hasStory };
+	const linkStory = () =>
+		stories.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+	return {
+		file,
+		absences,
+		clock,
+		logLines,
+		connection,
+		confirmOwnToken,
+		listGuildIds,
+		runWith,
+		hasStory,
+		linkStory,
+	};
 }
 
 describe("createRemovalCheck", () => {
@@ -168,6 +188,65 @@ describe("createRemovalCheck", () => {
 		expect(fixture.absences.missingSince(GUILD_ID)).toBeUndefined();
 		expect(fixture.connection.disconnect).toHaveBeenCalledOnce();
 		expect(fixture.connection.endGrant).toHaveBeenCalledTimes(cancelAttempts);
+	});
+
+	it("cleans up again when the server comes back after a clean-up and is removed once more", async () => {
+		const fixture = checkFixture();
+
+		await fixture.runWith("absent");
+		await fixture.runWith("absent");
+		fixture.clock.now = START_TIME + DELETE_AFTER_MISSING_MS;
+		await fixture.runWith("absent");
+
+		expect(fixture.connection.disconnect).toHaveBeenCalledOnce();
+
+		// The bot is added again, someone connects and opens a story.
+		await fixture.runWith("present");
+		fixture.linkStory();
+
+		const removedAgainAt = fixture.clock.now;
+
+		await fixture.runWith("absent");
+		await fixture.runWith("absent");
+
+		expect(fixture.absences.missingSince(GUILD_ID)).toBe(removedAgainAt);
+		expect(fixture.connection.endGrant).toHaveBeenLastCalledWith(GUILD_ID);
+
+		const cancelAttempts = fixture.connection.endGrant.mock.calls.length;
+
+		fixture.clock.now = removedAgainAt + DELETE_AFTER_MISSING_MS;
+		await fixture.runWith("absent");
+
+		expect(fixture.connection.endGrant).toHaveBeenCalledTimes(cancelAttempts);
+		expect(fixture.connection.disconnect).toHaveBeenCalledTimes(2);
+		expect(fixture.hasStory()).toBe(false);
+	});
+
+	it("learns nothing from another application's token, however often its list lacks the server", async () => {
+		const fixture = checkFixture();
+		const learned: string[] = [];
+
+		fixture.confirmOwnToken.mockRejectedValue(new ForeignTokenError());
+
+		for (let run = 0; run < 3; run += 1) {
+			learned.push(await fixture.runWith("absent"));
+		}
+
+		fixture.clock.now = START_TIME + DELETE_AFTER_MISSING_MS;
+		learned.push(await fixture.runWith("absent"));
+
+		expect(learned).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+		expect(fixture.connection.endGrant).not.toHaveBeenCalled();
+		expect(fixture.connection.disconnect).not.toHaveBeenCalled();
+		expect(fixture.absences.missingSince(GUILD_ID)).toBeUndefined();
+		expect(fixture.hasStory()).toBe(true);
+
+		// With the right token back, it still takes two misses in a row.
+		fixture.confirmOwnToken.mockResolvedValue();
+		fixture.listGuildIds.mockReset();
+		await fixture.runWith("absent");
+
+		expect(fixture.connection.endGrant).not.toHaveBeenCalled();
 	});
 
 	it("says what each run learned", async () => {

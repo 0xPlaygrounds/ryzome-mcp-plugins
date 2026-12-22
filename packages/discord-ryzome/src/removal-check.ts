@@ -15,6 +15,8 @@ export const DELETE_AFTER_MISSING_MS = 24 * 60 * 60_000;
 export interface RemovalCheckSettings {
 	/** The one server this deployment serves. */
 	guildId: string;
+	/** Throws unless Discord says the bot token is this application's own. */
+	confirmOwnToken(): Promise<void>;
 	/** Asks Discord which servers the bot is in. */
 	listGuildIds(): Promise<string[]>;
 	absences: AbsenceStore;
@@ -35,9 +37,10 @@ export interface RemovalCheck {
 
 /**
  * Discord tells an HTTP-only bot nothing when it is removed from a server, so
- * the bot asks. It acts only on a clear answer: a successful reply that does
- * not list the server. An error, a rate limit or a timeout is "don't know",
- * and starts the count again.
+ * the bot asks. It acts only on a clear answer: a successful reply, to a
+ * token that is proven to be this application's own, that does not list the
+ * server. An error, a rate limit, a timeout or another application's token is
+ * "don't know", and starts the count again.
  *
  * - Two misses in a row: the Ryzome sign-in is cancelled.
  * - Still missing 24 hours after the first miss: the server's records are
@@ -58,6 +61,9 @@ export function createRemovalCheck(
 		let guildIds: string[];
 
 		try {
+			// Another application's token lists that application's servers. This
+			// server's absence from them says nothing about a removal.
+			await settings.confirmOwnToken();
 			guildIds = await settings.listGuildIds();
 		} catch (cause) {
 			missesInARow = 0;
