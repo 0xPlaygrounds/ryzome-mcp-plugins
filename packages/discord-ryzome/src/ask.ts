@@ -96,18 +96,21 @@ async function ask(
 ): Promise<void> {
 	const started = Date.now();
 
-	const logged = {
-		command: "ask",
-		guildId: question.guildId,
-		threadId: question.threadId,
-	};
-
-	const { result, conversation } = await library.ask({
+	const { result, runId, conversation } = await library.ask({
 		bundleId: question.bundleId,
 		question: question.text,
 	});
 
 	const durationMs = Date.now() - started;
+
+	// The run's ID is the one thing that ties a line to Ryzome's own record
+	// of what that run did.
+	const logged = {
+		command: "ask",
+		guildId: question.guildId,
+		threadId: question.threadId,
+		runId,
+	};
 
 	if (conversation.state === "not-removed") {
 		services.logger.error("ask", {
@@ -212,7 +215,7 @@ async function askInTurn(
  *
  * That is all the bot decides. The run is not held to that bundle: it acts
  * with every permission of the sign-in. So the command is off unless
- * `DISCORD_RYZOME_ASK` is on.
+ * `DISCORD_ASK_ROLE_ID` names the one role that may use it.
  */
 export function handleAsk(
 	interaction: CommandInteraction,

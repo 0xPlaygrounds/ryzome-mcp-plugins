@@ -134,25 +134,27 @@ describe("loadConfig", () => {
 		});
 	});
 
-	it("leaves /ask off unless DISCORD_RYZOME_ASK says on", () => {
-		const withAsk = (value: string | undefined) =>
-			servingConfig({ ...signInEnvironment, DISCORD_RYZOME_ASK: value }).ask;
+	it("leaves /ask off unless DISCORD_ASK_ROLE_ID names the role that may use it", () => {
+		const askRoleId = (value: string | undefined) =>
+			servingConfig({ ...signInEnvironment, DISCORD_ASK_ROLE_ID: value })
+				.askRoleId;
 
-		expect(withAsk(undefined)).toBe(false);
-		expect(withAsk("")).toBe(false);
-		expect(withAsk("off")).toBe(false);
-		expect(withAsk(" on ")).toBe(true);
+		expect(askRoleId(undefined)).toBeUndefined();
+		expect(askRoleId("")).toBeUndefined();
+		expect(askRoleId(" 100000000000000009 ")).toBe("100000000000000009");
 	});
 
-	it("refuses to start with any other word for DISCORD_RYZOME_ASK", () => {
-		for (const word of ["yes", "true", "ON", "1"]) {
+	it("refuses to start when DISCORD_ASK_ROLE_ID is no role ID, or is the Editors role", () => {
+		const { DISCORD_EDITORS_ROLE_ID: editorsRoleId } = signInEnvironment;
+
+		for (const value of ["on", "everyone", editorsRoleId]) {
 			const error = configErrorFor({
 				...signInEnvironment,
-				DISCORD_RYZOME_ASK: word,
+				DISCORD_ASK_ROLE_ID: value,
 			});
 
-			expect(error.variables, word).toEqual(["DISCORD_RYZOME_ASK"]);
-			expect(error.message).not.toContain(` ${word}`);
+			expect(error.variables, value).toEqual(["DISCORD_ASK_ROLE_ID"]);
+			expect(error.message).not.toContain(` ${value}`);
 		}
 	});
 

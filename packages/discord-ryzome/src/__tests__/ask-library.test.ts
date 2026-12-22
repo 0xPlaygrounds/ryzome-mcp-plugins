@@ -61,13 +61,15 @@ afterEach(() => {
 });
 
 describe("createAskLibrary", () => {
-	it("asks the question with the bundle attached, in Chat mode, and returns the written answer", async () => {
+	it("asks the question with the bundle attached, in Chat mode, and returns the written answer with the run's ID", async () => {
 		const report = await ask();
 
 		expect(report).toEqual({
 			result: { outcome: "answered", answer: "A made-up answer." },
+			runId: ryzome.runIds()[0],
 			conversation: { state: "removed" },
 		});
+		expect(report.runId).toMatch(/^[0-9a-f]{24}$/);
 
 		const [created] = ryzome.requestsTo("createConversation");
 		const [asked] = ryzome.requestsTo("addMessage");
@@ -170,6 +172,7 @@ describe("createAskLibrary", () => {
 
 		expect(report).toEqual({
 			result: { outcome: "failed", failure: "gave-up" },
+			runId: ryzome.runIds()[0],
 			conversation: { state: "kept" },
 		});
 		expect(clock.now).toBe(10 * 60_000);
@@ -206,7 +209,7 @@ describe("createAskLibrary", () => {
 	it("reports a run that was cancelled in Ryzome, and deletes its conversation", async () => {
 		ryzome.behaviour.ending = { status: "Cancelled" };
 
-		expect(await ask()).toEqual({
+		expect(await ask()).toMatchObject({
 			result: { outcome: "failed", failure: "run-cancelled" },
 			conversation: { state: "removed" },
 		});
@@ -266,7 +269,7 @@ describe("createAskLibrary", () => {
 			{ stopped: new AbortController().signal, sleep, now },
 		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
 
-		expect(report).toEqual({
+		expect(report).toMatchObject({
 			result: { outcome: "answered", answer: "A made-up answer." },
 			conversation: { state: "removed" },
 		});
@@ -368,7 +371,7 @@ describe("createAskLibrary", () => {
 		);
 		stopping.abort();
 
-		expect(await report).toEqual({
+		expect(await report).toMatchObject({
 			result: { outcome: "failed", failure: "stopping" },
 			conversation: { state: "kept" },
 		});
@@ -436,7 +439,7 @@ describe("createAskLibrary", () => {
 			{ stopped: new AbortController().signal, sleep, now },
 		).ask({ bundleId: BUNDLE_ID, question: QUESTION });
 
-		expect(report).toEqual({
+		expect(report).toMatchObject({
 			result: { outcome: "answered", answer: "A made-up answer." },
 			conversation: { state: "not-removed", cause: undefined },
 		});

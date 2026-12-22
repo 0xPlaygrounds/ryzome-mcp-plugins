@@ -8,6 +8,12 @@ import type { StoryLibrary } from "./story-library.js";
 import type { StoryStore } from "./story-store.js";
 import type { UsageLimits } from "./usage-limits.js";
 
+/** `/ask` while it is on: the one role that may use it, and what answers it. */
+export interface AskAccess {
+	roleId: string;
+	library: AskLibrary;
+}
+
 /** Everything a command needs, passed in so tests can stand in for the outside world. */
 export interface BotServices {
 	/** The one server this deployment serves. */
@@ -22,7 +28,7 @@ export interface BotServices {
 	/** The server's sign-in to Ryzome. Absent when the bot uses an API key. */
 	connection?: RyzomeConnection;
 	/** Present only while `/ask` is on. Without it the command is unknown. */
-	ask?: AskLibrary;
+	ask?: AskAccess;
 }
 
 /**

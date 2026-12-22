@@ -103,15 +103,15 @@ const ryzomeCommand = {
 export const signInGuildCommands = [...guildCommands, ryzomeCommand] as const;
 
 /**
- * `/ask`, registered only when `DISCORD_RYZOME_ASK` is on and the bot signs
- * in to Ryzome. The run it starts is not held to the story's bundle, so the
- * description says where the command belongs for now.
+ * `/ask`, registered only when `DISCORD_ASK_ROLE_ID` is set and the bot signs
+ * in to Ryzome. Discord shows the command to every member, so the description
+ * says who may use it.
  */
 const askCommand = {
 	type: 1,
 	name: "ask",
 	description:
-		"Test servers only: ask Ryzome's AI a question with this story's bundle attached",
+		"Chief editor only: ask Ryzome's AI a question with this story's bundle attached",
 	options: [
 		{
 			type: CommandOptionType.String,

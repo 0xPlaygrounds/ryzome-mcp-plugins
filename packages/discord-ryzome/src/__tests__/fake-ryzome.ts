@@ -400,6 +400,8 @@ export function fakeRyzome() {
 			),
 		/** Every conversation the fake was ever asked to make or add to. */
 		everyConversationId: () => [...conversations.keys()],
+		/** The ID of every run the fake started. */
+		runIds: () => [...runs.keys()],
 	};
 }
 

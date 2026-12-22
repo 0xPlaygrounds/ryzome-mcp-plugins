@@ -95,8 +95,10 @@ function afterSignInCheck(
 /**
  * Decides what a verified interaction may do. Two gates come before any
  * story command: the server must be the one this deployment serves, and the
- * member must hold the Editors role. Both are read from the signed payload,
- * because a server's admins can change who Discord lets run a command.
+ * member must hold the role the command needs. That is the Editors role, and
+ * for `/ask` the one role named in the settings instead. Both are read from
+ * the signed payload, because a server's admins can change who Discord lets
+ * run a command.
  *
  * `/ryzome` comes after the server gate and has its own gate, since the
  * person who connects Ryzome need not be an editor. In sign-in mode the story
@@ -135,14 +137,24 @@ export function createInteractionRouter(
 			return handleRyzome(interaction, guildId, services);
 		}
 
-		if (!interaction.member?.roles.includes(services.editorsRoleId)) {
+		// Set only for `/ask` while it is on. While it is off, the name passes
+		// the same gates as any command the bot does not have.
+		const ask = interaction.data.name === "ask" ? services.ask : undefined;
+
+		if (
+			!interaction.member?.roles.includes(ask?.roleId ?? services.editorsRoleId)
+		) {
 			services.logger.info("interaction_refused", {
-				outcome: "not-an-editor",
+				outcome: ask ? "not-a-chief-editor" : "not-an-editor",
 				interactionId: interaction.id,
 				guildId,
 			});
 
-			return privateMessage("Only editors can use this command.");
+			return privateMessage(
+				ask
+					? "Only the chief editor can use /ask."
+					: "Only editors can use this command.",
+			);
 		}
 
 		if (
@@ -178,12 +190,12 @@ export function createInteractionRouter(
 				subcommand.options,
 				services,
 			);
-		} else if (name === "ask" && services.ask) {
+		} else if (ask) {
 			command = "ask";
 			outcome = handleAsk(
 				interaction,
 				{ guildId, memberId: interaction.member.user.id },
-				services.ask,
+				ask.library,
 				services,
 			);
 		} else {

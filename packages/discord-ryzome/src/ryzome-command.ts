@@ -34,10 +34,10 @@ export function canManageServer(permissions: string | undefined): boolean {
 
 /**
  * Said wherever the bot shows that `/ask` is on. The run is not held to one
- * story, so nobody should take the command for more than a trial.
+ * story, so whoever reads the status should know what the one role can reach.
  */
 export const ASK_WARNING =
-	"/ask is for test servers only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.";
+	"/ask is for the chief editor only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.";
 
 function statusMessage(status: ConnectionStatus, askOn: boolean): string {
 	switch (status.state) {

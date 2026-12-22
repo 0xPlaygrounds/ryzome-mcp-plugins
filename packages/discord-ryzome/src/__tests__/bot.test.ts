@@ -26,6 +26,7 @@ import {
 import {
 	ADMINISTRATOR,
 	BUNDLE_ID,
+	CHIEF_EDITOR_ROLE_ID,
 	EDITORS_ROLE_ID,
 	GUILD_ID,
 	OTHER_GUILD_ID,
@@ -82,11 +83,12 @@ const statusCommand = {
 	data: { name: "ryzome", options: [{ type: 1, name: "status" }] },
 };
 
-/** `/ask` as an editor sends it from the story post on record. */
+/** `/ask` as the chief editor sends it from the story post on record. */
 const askCommand = {
 	...connectCommand,
 	id: "700000000000000013",
 	channel_id: STORY_THREAD_ID,
+	member: { ...connectCommand.member, roles: [CHIEF_EDITOR_ROLE_ID] },
 	data: {
 		name: "ask",
 		options: [{ type: 3, name: "question", value: "A made-up question?" }],
@@ -599,7 +601,7 @@ async function scopesAskedFor(bot: Awaited<ReturnType<typeof start>>) {
 async function installWithAsk() {
 	const env = {
 		...signInEnvironment(),
-		DISCORD_RYZOME_ASK: "on",
+		DISCORD_ASK_ROLE_ID: CHIEF_EDITOR_ROLE_ID,
 		RYZOME_API_URL,
 		RYZOME_APP_URL,
 	};
@@ -644,53 +646,50 @@ describe("startBot and /ask", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it.each([undefined, "off"])(
-		"with DISCORD_RYZOME_ASK %s, registers the commands and asks for the permissions it did before, and does not know /ask",
-		async (setting) => {
-			const { env, install, discord, answer } = await establishedInstall();
-			const ryzome = fakeRyzome();
+	it("without DISCORD_ASK_ROLE_ID, registers the commands and asks for the permissions it did before, and does not know /ask", async () => {
+		const { env, install, discord, answer } = await establishedInstall();
+		const ryzome = fakeRyzome();
 
-			vi.stubGlobal("fetch", ryzome.fetch);
-			discord.botIsInServer = true;
+		vi.stubGlobal("fetch", ryzome.fetch);
+		discord.botIsInServer = true;
 
-			const bot = await start(
-				{ ...env, DISCORD_RYZOME_ASK: setting, RYZOME_API_URL },
-				answer,
-			);
+		const bot = await start({ ...env, RYZOME_API_URL }, answer);
 
-			const reply = await (await bot.interact(askCommand)).json();
-			const status = await (await bot.interact(statusCommand)).json();
+		const reply = await (
+			await bot.interact({ ...askCommand, member: connectCommand.member })
+		).json();
 
-			expect(bot.registered()).toEqual([["story", "save", "ryzome"]]);
-			expect(reply).toEqual({
-				type: 4,
-				data: {
-					content: "I don't know that command.",
-					flags: 64,
-					allowed_mentions: { parse: [] },
-				},
-			});
-			expect(await scopesAskedFor(bot)).toBe(FULL_SCOPE);
-			expect(status.data.content).toContain("Commands on: /story new, /save.");
-			// The sign-in made without /ask stands, and Ryzome's API was not called.
-			expect(install.server.revoked).toEqual([]);
-			expect(install.grants.find(GUILD_ID)?.state).toBe("connected");
-			expect(ryzome.requests).toEqual([]);
-			expect(bot.logLines.join("\n")).not.toContain("ask");
-		},
-	);
+		const status = await (await bot.interact(statusCommand)).json();
 
-	it("with DISCORD_RYZOME_ASK on, registers /ask last and asks for the three permissions on top", async () => {
+		expect(bot.registered()).toEqual([["story", "save", "ryzome"]]);
+		expect(reply).toEqual({
+			type: 4,
+			data: {
+				content: "I don't know that command.",
+				flags: 64,
+				allowed_mentions: { parse: [] },
+			},
+		});
+		expect(await scopesAskedFor(bot)).toBe(FULL_SCOPE);
+		expect(status.data.content).toContain("Commands on: /story new, /save.");
+		// The sign-in made without /ask stands, and Ryzome's API was not called.
+		expect(install.server.revoked).toEqual([]);
+		expect(install.grants.find(GUILD_ID)?.state).toBe("connected");
+		expect(ryzome.requests).toEqual([]);
+		expect(bot.logLines.join("\n")).not.toContain("ask");
+	});
+
+	it("with DISCORD_ASK_ROLE_ID set, registers /ask last and asks for the three permissions on top", async () => {
 		const bot = await start({
 			...signInEnvironment(),
-			DISCORD_RYZOME_ASK: "on",
+			DISCORD_ASK_ROLE_ID: CHIEF_EDITOR_ROLE_ID,
 		});
 
 		expect(bot.registered()).toEqual([["story", "save", "ryzome", "ask"]]);
 		expect(await scopesAskedFor(bot)).toBe(ASK_SCOPE);
 	});
 
-	it("with DISCORD_RYZOME_ASK on and an API key, starts, registers no /ask and says so in one log line", async () => {
+	it("with DISCORD_ASK_ROLE_ID set and an API key, starts, registers no /ask and says so in one log line", async () => {
 		const {
 			RYZOME_OAUTH_CLIENT_ID: _clientId,
 			DISCORD_RYZOME_PUBLIC_URL: _publicUrl,
@@ -701,10 +700,12 @@ describe("startBot and /ask", () => {
 		const bot = await start({
 			...discordOnly,
 			RYZOME_API_KEY: "made-up-ryzome-key",
-			DISCORD_RYZOME_ASK: "on",
+			DISCORD_ASK_ROLE_ID: CHIEF_EDITOR_ROLE_ID,
 		});
 
-		const reply = await (await bot.interact(askCommand)).json();
+		const reply = await (
+			await bot.interact({ ...askCommand, member: connectCommand.member })
+		).json();
 
 		expect(bot.registered()).toEqual([["story", "save"]]);
 		expect(reply.data.content).toBe("I don't know that command.");
@@ -773,7 +774,7 @@ describe("startBot and /ask", () => {
 		discord.botIsInServer = true;
 
 		const bot = await start(
-			{ ...env, DISCORD_RYZOME_ASK: "on", RYZOME_API_URL },
+			{ ...env, DISCORD_ASK_ROLE_ID: CHIEF_EDITOR_ROLE_ID, RYZOME_API_URL },
 			answer,
 		);
 

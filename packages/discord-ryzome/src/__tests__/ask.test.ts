@@ -368,8 +368,13 @@ describe("/ask", () => {
 		);
 	});
 
-	it("logs the outcome and the post, and neither the question, the answer nor the member", async () => {
-		const { run, logLines } = askServices();
+	it("logs the outcome with the run's ID, and neither the question, the answer nor the member", async () => {
+		const runId = "c".repeat(24);
+
+		const { run, logLines } = askServices({
+			...answered("A made-up answer."),
+			runId,
+		});
 
 		await run().followUp?.();
 
@@ -381,6 +386,7 @@ describe("/ask", () => {
 			outcome: "answered",
 			guildId: GUILD_ID,
 			threadId: STORY_THREAD_ID,
+			runId,
 		});
 
 		const logged = logLines.join("\n");

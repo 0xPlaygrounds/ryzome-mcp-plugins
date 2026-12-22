@@ -59,7 +59,7 @@ const environmentSchema = z.object({
 		.optional(),
 	DISCORD_RYZOME_PUBLIC_URL: publicOrigin.optional(),
 	DISCORD_RYZOME_TOKEN_KEY: tokenKey.optional(),
-	DISCORD_RYZOME_ASK: z.enum(["on", "off"]).optional(),
+	DISCORD_ASK_ROLE_ID: snowflake.optional(),
 	PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 	RYZOME_API_URL: httpsUrl.default(DEFAULT_RYZOME_API_URL),
 	RYZOME_APP_URL: httpsUrl.default(DEFAULT_RYZOME_APP_URL),
@@ -111,10 +111,11 @@ export interface BotConfig {
 	editorsRoleId: string;
 	credential: RyzomeCredential;
 	/**
-	 * Whether `DISCORD_RYZOME_ASK` is on. `/ask` also needs the sign-in: with
-	 * an API key it stays off whatever this says.
+	 * The role that may use `/ask`, from `DISCORD_ASK_ROLE_ID`. Unset means
+	 * `/ask` is off. It also needs the sign-in: with an API key it stays off
+	 * whatever this says.
 	 */
-	ask: boolean;
+	askRoleId: string | undefined;
 	databasePath: string;
 	port: number;
 	ryzomeApiUrl: string;
@@ -219,6 +220,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Startup {
 		]);
 	}
 
+	// `/ask` has a role of its own. Under the Editors role every editor could
+	// ask, and nothing would show that the limit is gone.
+	if (
+		values.DISCORD_ASK_ROLE_ID !== undefined &&
+		values.DISCORD_ASK_ROLE_ID === values.DISCORD_EDITORS_ROLE_ID
+	) {
+		throw new ConfigError("invalid", ["DISCORD_ASK_ROLE_ID"]);
+	}
+
 	const {
 		DISCORD_APPLICATION_ID: applicationId,
 		DISCORD_PUBLIC_KEY: publicKey,
@@ -260,7 +270,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Startup {
 			storyForumChannelId,
 			editorsRoleId,
 			credential,
-			ask: values.DISCORD_RYZOME_ASK === "on",
+			askRoleId: values.DISCORD_ASK_ROLE_ID,
 			databasePath,
 			port: values.PORT,
 			ryzomeApiUrl: values.RYZOME_API_URL,

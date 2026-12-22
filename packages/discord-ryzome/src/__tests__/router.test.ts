@@ -4,6 +4,8 @@ import { parseInteraction } from "../interaction.js";
 import { createInteractionRouter } from "../router.js";
 import {
 	BUNDLE_ID,
+	CHIEF_EDITOR_ROLE_ID,
+	EDITORS_ROLE_ID,
 	GUILD_ID,
 	MEMBER_ID,
 	OTHER_GUILD_ID,
@@ -23,6 +25,9 @@ const askCommand = {
 	name: "ask",
 	options: [{ type: 3, name: "question", value: "A made-up question?" }],
 };
+
+/** A member whose only role is the one `/ask` needs. */
+const asChiefEditor = { roles: [CHIEF_EDITOR_ROLE_ID] };
 
 /** The services of a copy with `/ask` on, with one story post on record. */
 function servicesWithAsk() {
@@ -44,7 +49,10 @@ function servicesWithAsk() {
 	return {
 		...context,
 		asking,
-		route: createInteractionRouter({ ...context.services, ask: asking }),
+		route: createInteractionRouter({
+			...context.services,
+			ask: { roleId: CHIEF_EDITOR_ROLE_ID, library: asking },
+		}),
 	};
 }
 
@@ -210,9 +218,9 @@ describe("createInteractionRouter", () => {
 		expect(discord.editReply).not.toHaveBeenCalled();
 	});
 
-	it("starts /ask for an editor in a story post while it is on", async () => {
+	it("starts /ask in a story post for a member with the chief editor role, and needs no other role", async () => {
 		const { route, asking, discord } = servicesWithAsk();
-		const outcome = route(receivedCommand(askCommand));
+		const outcome = route(receivedCommand(askCommand, asChiefEditor));
 
 		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
 
@@ -225,35 +233,72 @@ describe("createInteractionRouter", () => {
 		expect(discord.replyWithoutPreviews).toHaveBeenCalledOnce();
 	});
 
-	it("refuses /ask to a member without the Editors role, and from another server", () => {
-		const { route, asking } = servicesWithAsk();
+	it.each([
+		["an editor", [EDITORS_ROLE_ID]],
+		["a member with neither role", [OTHER_ROLE_ID]],
+	])(
+		"refuses /ask to %s, privately, with nothing asked or counted",
+		(_who, roles) => {
+			const { route, asking, services, logLines } = servicesWithAsk();
+			const outcome = route(receivedCommand(askCommand, { roles }));
 
-		const refusals = [
-			route(receivedCommand(askCommand, { roles: [OTHER_ROLE_ID] })),
-			route(receivedCommand(askCommand, { guildId: OTHER_GUILD_ID })),
-		];
-
-		for (const outcome of refusals) {
-			expect(outcome.reply).toMatchObject({
+			expect(outcome.reply).toEqual({
 				type: 4,
-				data: { flags: EPHEMERAL },
+				data: {
+					content: "Only the chief editor can use /ask.",
+					flags: EPHEMERAL,
+					allowed_mentions: { parse: [] },
+				},
 			});
 			expect(outcome.followUp).toBeUndefined();
-		}
+			expect(services.limits.size).toBe(0);
+			expect(asking.ask).not.toHaveBeenCalled();
+			expect(logLines.join("\n")).toContain("not-a-chief-editor");
+		},
+	);
 
+	it("refuses /ask from another server, whatever the roles", () => {
+		const { route, asking } = servicesWithAsk();
+
+		const outcome = route(
+			receivedCommand(askCommand, {
+				...asChiefEditor,
+				guildId: OTHER_GUILD_ID,
+			}),
+		);
+
+		expect(outcome.reply).toMatchObject({
+			type: 4,
+			data: { flags: EPHEMERAL },
+		});
+		expect(outcome.followUp).toBeUndefined();
 		expect(asking.ask).not.toHaveBeenCalled();
+	});
+
+	it("keeps the Editors role for /save while /ask is on", () => {
+		const { route } = servicesWithAsk();
+		const save = saveLinkCommand("https://example.com/report");
+
+		expect(route(receivedCommand(save)).followUp).toBeDefined();
+		expect(route(receivedCommand(save, asChiefEditor)).reply).toMatchObject({
+			type: 4,
+			data: { content: "Only editors can use this command." },
+		});
 	});
 
 	it("holds /ask to five in ten minutes for one member, and counts only one that starts work", () => {
 		const { route, asking } = servicesWithAsk();
 
 		const ask = (memberId: string) =>
-			route(receivedCommand(askCommand, { memberId }));
+			route(receivedCommand(askCommand, { ...asChiefEditor, memberId }));
 
 		// Refused on its own checks: outside a story post.
 		for (let attempt = 0; attempt < 10; attempt += 1) {
 			const outside = route(
-				receivedCommand(askCommand, { channelId: OTHER_THREAD_ID }),
+				receivedCommand(askCommand, {
+					...asChiefEditor,
+					channelId: OTHER_THREAD_ID,
+				}),
 			);
 
 			expect(outside.followUp).toBeUndefined();

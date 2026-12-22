@@ -108,12 +108,15 @@ export type ConversationFate =
 
 export interface AskReport {
 	result: AskResult;
+	/** Ryzome's ID for the run, when one was started. It goes to the log. */
+	runId?: string;
 	conversation: ConversationFate;
 }
 
 /** A question's result, and whether a run it started may still be going. */
 interface Asked {
 	result: AskResult;
+	runId?: string;
 	runMayBeGoing: boolean;
 }
 
@@ -291,6 +294,58 @@ export function createAskLibrary(
 		return run;
 	};
 
+	/** Waits for a started run and reads its answer. */
+	const followRun = async (
+		conversationId: string,
+		started: RunView,
+	): Promise<Asked> => {
+		let ended: RunView | "gave-up" | "stopping";
+
+		// A run is going from here on, until the bot sees it end.
+		try {
+			ended = await waitForRun(started);
+		} catch (cause) {
+			return { result: { outcome: "error", cause }, runMayBeGoing: true };
+		}
+
+		if (ended === "gave-up" || ended === "stopping") {
+			return {
+				result: { outcome: "failed", failure: ended },
+				runMayBeGoing: true,
+			};
+		}
+
+		if (ended.status === "cancelled") {
+			return {
+				result: { outcome: "failed", failure: "run-cancelled" },
+				runMayBeGoing: false,
+			};
+		}
+
+		if (ended.status === "failed") {
+			return {
+				result: { outcome: "failed", failure: failureOf(ended.failureKind) },
+				runMayBeGoing: false,
+			};
+		}
+
+		try {
+			const answer = answerText(
+				await withinLimit(ryzome.listConversationMessages(conversationId)),
+				ended.resultMessageId,
+			);
+
+			return {
+				result: answer
+					? { outcome: "answered", answer }
+					: { outcome: "failed", failure: "no-answer" },
+				runMayBeGoing: false,
+			};
+		} catch (cause) {
+			return { result: { outcome: "error", cause }, runMayBeGoing: false };
+		}
+	};
+
 	const askIn = async (
 		conversationId: string,
 		request: AskRequest,
@@ -357,51 +412,7 @@ export function createAskLibrary(
 			};
 		}
 
-		let ended: RunView | "gave-up" | "stopping";
-
-		// A run is going from here on, until the bot sees it end.
-		try {
-			ended = await waitForRun(started);
-		} catch (cause) {
-			return { result: { outcome: "error", cause }, runMayBeGoing: true };
-		}
-
-		if (ended === "gave-up" || ended === "stopping") {
-			return {
-				result: { outcome: "failed", failure: ended },
-				runMayBeGoing: true,
-			};
-		}
-
-		if (ended.status === "cancelled") {
-			return {
-				result: { outcome: "failed", failure: "run-cancelled" },
-				runMayBeGoing: false,
-			};
-		}
-
-		if (ended.status === "failed") {
-			return {
-				result: { outcome: "failed", failure: failureOf(ended.failureKind) },
-				runMayBeGoing: false,
-			};
-		}
-
-		try {
-			const answer = answerText(
-				await withinLimit(ryzome.listConversationMessages(conversationId)),
-				ended.resultMessageId,
-			);
-
-			return {
-				result: answer
-					? { outcome: "answered", answer }
-					: { outcome: "failed", failure: "no-answer" },
-				runMayBeGoing: false,
-			};
-		} catch (cause) {
-			return { result: { outcome: "error", cause }, runMayBeGoing: false };
-		}
+		return { ...(await followRun(conversationId, started)), runId: started.id };
 	};
 
 	const remove = async (conversationId: string): Promise<ConversationFate> => {
@@ -448,10 +459,10 @@ export function createAskLibrary(
 				};
 			}
 
-			const { result, runMayBeGoing } = await askIn(conversationId, request);
+			const { runMayBeGoing, ...asked } = await askIn(conversationId, request);
 
 			return {
-				result,
+				...asked,
 				conversation: runMayBeGoing
 					? { state: "kept" }
 					: await remove(conversationId),

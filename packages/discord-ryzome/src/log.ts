@@ -25,6 +25,8 @@ export interface LogFields {
 	interactionId?: string;
 	guildId?: string;
 	threadId?: string;
+	/** Ryzome's ID for a run of its AI. Not a person's ID, and not content. */
+	runId?: string;
 	missing?: readonly MissingSetting[];
 }
 

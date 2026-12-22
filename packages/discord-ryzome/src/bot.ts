@@ -1,6 +1,6 @@
 import { RyzomeClient } from "@ryzome-ai/ryzome-core";
 import { createAbsenceStore } from "./absence-store.js";
-import { type AskLibrary, createAskLibrary } from "./ask-library.js";
+import { createAskLibrary } from "./ask-library.js";
 import { askGuildCommands, signInGuildCommands } from "./commands.js";
 import type { BotConfig, Startup } from "./config.js";
 import { createRyzomeConnection, type RyzomeConnection } from "./connection.js";
@@ -27,6 +27,7 @@ import { createRyzomeOAuth, SCOPES_WITH_ASK } from "./ryzome-oauth.js";
 import { createRunCalls } from "./ryzome-runs.js";
 import { createFileDownloader } from "./save-file.js";
 import { createBotServer } from "./server.js";
+import type { AskAccess } from "./services.js";
 import { createSignatureVerifier, refuseEverySignature } from "./signature.js";
 import { createStoryLibrary, type RyzomeGateway } from "./story-library.js";
 import { openStoryStore } from "./story-store.js";
@@ -93,9 +94,10 @@ async function serve(
 
 	// `/ask` needs the sign-in: a run is refused to an API key. With a key the
 	// setting changes nothing but this one line.
-	const askOn = config.ask && credential.mode === "signIn";
+	const askRoleId = credential.mode === "signIn" ? config.askRoleId : undefined;
+	const askOn = askRoleId !== undefined;
 
-	if (config.ask && !askOn) {
+	if (config.askRoleId !== undefined && !askOn) {
 		logger.info("ask_off", { outcome: "needs-sign-in" });
 	}
 
@@ -125,7 +127,7 @@ async function serve(
 
 	let ryzome: RyzomeGateway;
 	let connection: RyzomeConnection | undefined;
-	let ask: AskLibrary | undefined;
+	let ask: AskAccess | undefined;
 
 	if (credential.mode === "apiKey") {
 		// Only this key is used. It is passed in API-key mode explicitly, so no
@@ -168,14 +170,17 @@ async function serve(
 
 		ryzome = createSignedInGateway(guildId, connection, clientFor);
 
-		if (askOn) {
-			ask = createAskLibrary(
-				createSignedInAskGateway(guildId, connection, (accessToken) => ({
-					conversations: clientFor(accessToken),
-					runs: createRunCalls(clientSettings(accessToken)),
-				})),
-				{ stopped: stopping.signal, sleep: settings.sleep },
-			);
+		if (askRoleId !== undefined) {
+			ask = {
+				roleId: askRoleId,
+				library: createAskLibrary(
+					createSignedInAskGateway(guildId, connection, (accessToken) => ({
+						conversations: clientFor(accessToken),
+						runs: createRunCalls(clientSettings(accessToken)),
+					})),
+					{ stopped: stopping.signal, sleep: settings.sleep },
+				),
+			};
 		}
 	}
 

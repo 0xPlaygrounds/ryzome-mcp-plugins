@@ -12,6 +12,7 @@ import {
 import {
 	ADMINISTRATOR,
 	BUNDLE_ID,
+	CHIEF_EDITOR_ROLE_ID,
 	GUILD_ID,
 	INTERACTION_TOKEN,
 	MANAGE_SERVER,
@@ -170,7 +171,10 @@ describe("/ryzome status and disconnect", () => {
 
 		const route = createInteractionRouter({
 			...services,
-			ask: { ask: vi.fn<AskLibrary["ask"]>() },
+			ask: {
+				roleId: CHIEF_EDITOR_ROLE_ID,
+				library: { ask: vi.fn<AskLibrary["ask"]>() },
+			},
 		});
 
 		await fixture.signIn();
@@ -181,7 +185,7 @@ describe("/ryzome status and disconnect", () => {
 
 		expect(connected.split("\n").slice(-2)).toEqual([
 			"Commands on: /story new, /save, /ask.",
-			"/ask is for test servers only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.",
+			"/ask is for the chief editor only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.",
 		]);
 	});
 
@@ -304,7 +308,11 @@ describe("/ask in sign-in mode", () => {
 	it("is refused, with nothing asked or counted, while the server has no working sign-in", async () => {
 		const { services, fixture, store } = signInServices();
 		const asking = { ask: vi.fn<AskLibrary["ask"]>() };
-		const route = createInteractionRouter({ ...services, ask: asking });
+
+		const route = createInteractionRouter({
+			...services,
+			ask: { roleId: CHIEF_EDITOR_ROLE_ID, library: asking },
+		});
 
 		store.link({
 			guildId: GUILD_ID,
@@ -314,12 +322,15 @@ describe("/ask in sign-in mode", () => {
 
 		const ask = () =>
 			route(
-				receivedCommand({
-					name: "ask",
-					options: [
-						{ type: 3, name: "question", value: "A made-up question?" },
-					],
-				}),
+				receivedCommand(
+					{
+						name: "ask",
+						options: [
+							{ type: 3, name: "question", value: "A made-up question?" },
+						],
+					},
+					{ roles: [CHIEF_EDITOR_ROLE_ID] },
+				),
 			);
 
 		// As many refusals as the member may ask in ten minutes.

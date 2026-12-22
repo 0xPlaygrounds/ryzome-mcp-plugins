@@ -24,6 +24,9 @@ export const EDITORS_ROLE_ID = "200000000000000003";
 
 export const OTHER_ROLE_ID = "200000000000000004";
 
+/** The one role that may use `/ask` in the tests that switch it on. */
+export const CHIEF_EDITOR_ROLE_ID = "200000000000000015";
+
 export const STORY_THREAD_ID = "200000000000000005";
 
 export const OTHER_THREAD_ID = "200000000000000006";
