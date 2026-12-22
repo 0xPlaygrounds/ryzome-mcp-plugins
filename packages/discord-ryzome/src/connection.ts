@@ -9,7 +9,6 @@ import {
 import {
 	type IssuedTokens,
 	OAuthError,
-	REQUESTED_SCOPES,
 	type RyzomeOAuth,
 } from "./ryzome-oauth.js";
 import type { StoryStore } from "./story-store.js";
@@ -108,7 +107,11 @@ export interface RyzomeConnection {
 	 * tried again.
 	 */
 	endGrant(guildId: string): Promise<RevokeOutcome>;
-	/** Refreshes a grant that has not been refreshed for a week. */
+	/**
+	 * Refreshes a grant that has not been refreshed for a week. A grant that
+	 * was approved under other permissions than this copy asks for is ended
+	 * instead.
+	 */
 	keepAlive(guildId: string): Promise<void>;
 }
 
@@ -139,14 +142,15 @@ interface CompleteGrant {
  * exactly those are kept: fewer cannot do the work, and more is access nobody
  * was asked to approve.
  */
-function grantedScopes(scope: string): "exact" | "partial" | "excess" {
+function grantedScopes(
+	scope: string,
+	wanted: readonly string[],
+): "exact" | "partial" | "excess" {
 	const granted = new Set(scope.split(" "));
 
-	if (!REQUESTED_SCOPES.every((wanted) => granted.has(wanted))) {
-		return "partial";
-	}
+	if (!wanted.every((name) => granted.has(name))) return "partial";
 
-	return granted.size === REQUESTED_SCOPES.length ? "exact" : "excess";
+	return granted.size === wanted.length ? "exact" : "excess";
 }
 
 /**
@@ -156,12 +160,13 @@ function grantedScopes(scope: string): "exact" | "partial" | "excess" {
  */
 function completeGrant(
 	issued: IssuedTokens,
+	wanted: readonly string[],
 ): CompleteGrant | "partial" | "excess" {
 	const { refreshToken, scope } = issued;
 
 	if (refreshToken === undefined || scope === undefined) return "partial";
 
-	const granted = grantedScopes(scope);
+	const granted = grantedScopes(scope, wanted);
 
 	return granted === "exact" ? { refreshToken, scope } : granted;
 }
@@ -185,6 +190,10 @@ function failureFields(cause: unknown) {
  * Finishing a sign-in, disconnecting and ending a grant take turns for each
  * server, in the order they were asked for. So none of them sees a grant that
  * another is halfway through storing or removing.
+ *
+ * The scopes the bot asks for depend on its settings. A stored grant that was
+ * approved under another set is never used: its first refresh cancels it at
+ * Ryzome instead, and someone signs in again.
  */
 export function createRyzomeConnection(
 	settings: ConnectionSettings,
@@ -235,6 +244,21 @@ export function createRyzomeConnection(
 		// on leaves the mark, and the next start will not send this token again.
 		if (!grants.claimForRefresh(guildId)) throw new NotConnectedError();
 
+		// The grant was approved under other permissions than this copy asks
+		// for, because a setting changed since. Its token is unspent, so it can
+		// be cancelled, and nobody gets access they were not asked to approve.
+		if (grantedScopes(grant.scope, oauth.scopes) !== "exact") {
+			await oauth.revoke(refreshToken, "refresh_token").catch(() => {});
+			grants.markBroken(guildId);
+			logger.error("grant_refresh", {
+				outcome: "broken",
+				stage: "other-permissions",
+				guildId,
+			});
+
+			throw new NotConnectedError();
+		}
+
 		let issued: IssuedTokens;
 
 		try {
@@ -260,7 +284,10 @@ export function createRyzomeConnection(
 		// A refresh brings back the permissions the grant had. Fewer means the
 		// approval was narrowed at Ryzome, and more was never asked for. Either
 		// way the new tokens are cancelled and someone signs in again.
-		if (issued.scope !== undefined && grantedScopes(issued.scope) !== "exact") {
+		if (
+			issued.scope !== undefined &&
+			grantedScopes(issued.scope, oauth.scopes) !== "exact"
+		) {
 			await discard(issued);
 			grants.markBroken(guildId);
 			logger.error("grant_refresh", {
@@ -402,7 +429,7 @@ export function createRyzomeConnection(
 			return "exchange-failed";
 		}
 
-		const complete = completeGrant(issued);
+		const complete = completeGrant(issued, oauth.scopes);
 
 		if (complete === "partial" || complete === "excess") {
 			await discard(issued);
@@ -578,7 +605,11 @@ export function createRyzomeConnection(
 
 			if (grant?.state !== "connected") return;
 
-			if (now() - Date.parse(grant.refreshedAt) < KEEP_ALIVE_AFTER_MS) return;
+			const due = now() - Date.parse(grant.refreshedAt) >= KEEP_ALIVE_AFTER_MS;
+
+			// A grant approved under other permissions is not left waiting for its
+			// first use. The refresh ends it.
+			if (!due && grantedScopes(grant.scope, oauth.scopes) === "exact") return;
 
 			// The refresh logs its own outcome.
 			await refresh(guildId).catch(() => {});

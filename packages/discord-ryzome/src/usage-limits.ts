@@ -12,8 +12,9 @@ export interface UsageLimit {
 
 /**
  * How often a command may start work. Every use spends the document and
- * storage allowance of the one Ryzome account behind the server, so each
- * member and the server as a whole get a ceiling.
+ * storage allowance of the one Ryzome account behind the server, and every
+ * `/ask` its AI credits, so each member and the server as a whole get a
+ * ceiling.
  */
 export const USAGE_LIMITS = {
 	"story new": {
@@ -24,12 +25,27 @@ export const USAGE_LIMITS = {
 		member: { uses: 20, windowMs: 10 * MINUTE_MS },
 		server: { uses: 200, windowMs: DAY_MS },
 	},
+	ask: {
+		member: { uses: 5, windowMs: 10 * MINUTE_MS },
+		server: { uses: 60, windowMs: DAY_MS },
+	},
 } as const satisfies Record<string, { member: UsageLimit; server: UsageLimit }>;
 
 export type LimitedCommand = keyof typeof USAGE_LIMITS;
 
 /** A file save holds the whole file in memory, up to 20 MiB, until it is uploaded. */
 export const MAX_FILE_SAVES_AT_ONCE = 3;
+
+/**
+ * A question waits on a run of Ryzome's AI for up to ten minutes. A member
+ * has one under way at a time, and a server this many.
+ */
+export const MAX_ASKS_AT_ONCE = 3;
+
+/** A place for one question, or who already holds every place there is. */
+export type AskPlace =
+	| { started: true; finished: () => void }
+	| { started: false; busy: "member" | "server" };
 
 export type UseVerdict =
 	| { allowed: true }
@@ -57,6 +73,11 @@ export interface UsageLimits {
 	 */
 	startFileSave(): (() => void) | undefined;
 	/**
+	 * Claims the member's one place for a question, and one of the server's.
+	 * `finished` gives both back.
+	 */
+	startAsk(guildId: string, memberId: string): AskPlace;
+	/**
 	 * How many counts are in memory right now: one for each member and command
 	 * with a use inside its window, and one for each server and command.
 	 */
@@ -67,12 +88,16 @@ export interface UsageLimits {
  * Keeps the counts in memory only. A restart clears them, and nothing here is
  * written to the store or the logs. The member's Discord ID is the key of that
  * member's count. A timer drops each count once its newest use has left the
- * window, so the ID is gone on time even if no later command arrives.
+ * window, so the ID is gone on time even if no later command arrives. A
+ * question under way also holds its member's ID, until it ends.
  */
 export function createUsageLimits(): UsageLimits {
 	/** The times of the counted uses, oldest first, by member or by server. */
 	const counts = new Map<string, { times: number[]; forget: NodeJS.Timeout }>();
 	let fileSaves = 0;
+
+	/** The members with a question under way, by server. */
+	const asking = new Map<string, Set<string>>();
 
 	const usesInWindow = (key: string, limit: UsageLimit, time: number) =>
 		(counts.get(key)?.times ?? []).filter((at) => at > time - limit.windowMs);
@@ -136,6 +161,28 @@ export function createUsageLimits(): UsageLimits {
 
 				finished = true;
 				fileSaves -= 1;
+			};
+		},
+
+		startAsk(guildId, memberId) {
+			const members = asking.get(guildId) ?? new Set<string>();
+
+			if (members.has(memberId)) return { started: false, busy: "member" };
+
+			if (members.size >= MAX_ASKS_AT_ONCE) {
+				return { started: false, busy: "server" };
+			}
+
+			members.add(memberId);
+			asking.set(guildId, members);
+
+			return {
+				started: true,
+				finished() {
+					members.delete(memberId);
+
+					if (members.size === 0) asking.delete(guildId);
+				},
 			};
 		},
 

@@ -59,6 +59,7 @@ const environmentSchema = z.object({
 		.optional(),
 	DISCORD_RYZOME_PUBLIC_URL: publicOrigin.optional(),
 	DISCORD_RYZOME_TOKEN_KEY: tokenKey.optional(),
+	DISCORD_RYZOME_ASK: z.enum(["on", "off"]).optional(),
 	PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 	RYZOME_API_URL: httpsUrl.default(DEFAULT_RYZOME_API_URL),
 	RYZOME_APP_URL: httpsUrl.default(DEFAULT_RYZOME_APP_URL),
@@ -109,6 +110,11 @@ export interface BotConfig {
 	storyForumChannelId: string;
 	editorsRoleId: string;
 	credential: RyzomeCredential;
+	/**
+	 * Whether `DISCORD_RYZOME_ASK` is on. `/ask` also needs the sign-in: with
+	 * an API key it stays off whatever this says.
+	 */
+	ask: boolean;
 	databasePath: string;
 	port: number;
 	ryzomeApiUrl: string;
@@ -254,6 +260,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Startup {
 			storyForumChannelId,
 			editorsRoleId,
 			credential,
+			ask: values.DISCORD_RYZOME_ASK === "on",
 			databasePath,
 			port: values.PORT,
 			ryzomeApiUrl: values.RYZOME_API_URL,

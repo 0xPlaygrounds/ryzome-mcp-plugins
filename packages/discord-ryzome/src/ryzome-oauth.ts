@@ -17,6 +17,18 @@ export const REQUESTED_SCOPES = [
 	"files:write",
 ] as const;
 
+/**
+ * What `/ask` needs on top, asked for only while that command is on: a
+ * conversation to put the question in, and a run of Ryzome's AI.
+ */
+export const ASK_SCOPES = [
+	"conversations:read",
+	"conversations:write",
+	"generation:run",
+] as const;
+
+export const SCOPES_WITH_ASK = [...REQUESTED_SCOPES, ...ASK_SCOPES] as const;
+
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export type OAuthOperation = "exchangeCode" | "refresh" | "revoke";
@@ -55,6 +67,8 @@ export interface IssuedTokens {
 
 export interface RyzomeOAuth {
 	readonly issuer: string;
+	/** The scopes this copy asks for at every sign-in. */
+	readonly scopes: readonly string[];
 	/** The address a person opens to sign in and approve the bot. */
 	authorizeUrl(state: string, verifier: string): string;
 	exchangeCode(code: string, verifier: string): Promise<IssuedTokens>;
@@ -67,6 +81,8 @@ export interface RyzomeOAuthSettings {
 	issuer: string;
 	clientId: string;
 	callbackUrl: string;
+	/** The scopes to ask for. `REQUESTED_SCOPES` when left out. */
+	scopes?: readonly string[];
 	fetch?: typeof fetch;
 }
 
@@ -125,6 +141,7 @@ export function neverLeftTheBot(cause: unknown): boolean {
 export function createRyzomeOAuth(settings: RyzomeOAuthSettings): RyzomeOAuth {
 	const send = settings.fetch ?? fetch;
 	const { issuer, clientId, callbackUrl } = settings;
+	const scopes = settings.scopes ?? REQUESTED_SCOPES;
 
 	const post = async (
 		operation: OAuthOperation,
@@ -176,6 +193,7 @@ export function createRyzomeOAuth(settings: RyzomeOAuthSettings): RyzomeOAuth {
 
 	return {
 		issuer,
+		scopes,
 
 		authorizeUrl(state, verifier) {
 			const url = new URL(`${issuer}/oauth2/authorize`);
@@ -185,7 +203,7 @@ export function createRyzomeOAuth(settings: RyzomeOAuthSettings): RyzomeOAuth {
 				prompt: "consent",
 				client_id: clientId,
 				redirect_uri: callbackUrl,
-				scope: REQUESTED_SCOPES.join(" "),
+				scope: scopes.join(" "),
 				state,
 				code_challenge_method: "S256",
 				code_challenge: createHash("sha256")

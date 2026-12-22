@@ -1,3 +1,4 @@
+import { handleAsk } from "./ask.js";
 import { CommandOptionType } from "./commands.js";
 import { NotConnectedError, RyzomeUnreachableError } from "./connection.js";
 import {
@@ -101,6 +102,9 @@ function afterSignInCheck(
  * person who connects Ryzome need not be an editor. In sign-in mode the story
  * commands are refused while the server has no working sign-in.
  *
+ * `/ask` is known only while it is on. Without it the name is answered like
+ * any command the bot does not have.
+ *
  * A command that passes its own checks and is about to start work is then
  * counted against the limits for the member and for the server. A command
  * that is refused, or answered at once, is not counted.
@@ -172,6 +176,14 @@ export function createInteractionRouter(
 				interaction,
 				guildId,
 				subcommand.options,
+				services,
+			);
+		} else if (name === "ask" && services.ask) {
+			command = "ask";
+			outcome = handleAsk(
+				interaction,
+				{ guildId, memberId: interaction.member.user.id },
+				services.ask,
 				services,
 			);
 		} else {

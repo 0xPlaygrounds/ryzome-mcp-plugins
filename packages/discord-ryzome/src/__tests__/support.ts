@@ -64,6 +64,12 @@ export function testServices() {
 			.fn<DiscordApi["createStoryPost"]>()
 			.mockResolvedValue(NEW_THREAD_ID),
 		editReply: vi.fn<DiscordApi["editReply"]>().mockResolvedValue(),
+		replyWithoutPreviews: vi
+			.fn<DiscordApi["replyWithoutPreviews"]>()
+			.mockResolvedValue(),
+		followUpPrivately: vi
+			.fn<DiscordApi["followUpPrivately"]>()
+			.mockResolvedValue(),
 		confirmOwnToken: vi.fn<DiscordApi["confirmOwnToken"]>().mockResolvedValue(),
 		listGuildIds: vi
 			.fn<DiscordApi["listGuildIds"]>()

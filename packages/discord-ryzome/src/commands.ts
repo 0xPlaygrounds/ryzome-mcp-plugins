@@ -11,6 +11,8 @@ export const SECTION_MAX_LENGTH = 40;
 
 export const LINK_MAX_LENGTH = 2000;
 
+export const QUESTION_MAX_LENGTH = 1000;
+
 /**
  * The commands registered for the server. They carry no default permission
  * limit: the bot checks the Editors role itself on every use, because a
@@ -100,4 +102,31 @@ const ryzomeCommand = {
 
 export const signInGuildCommands = [...guildCommands, ryzomeCommand] as const;
 
-export type GuildCommands = typeof guildCommands | typeof signInGuildCommands;
+/**
+ * `/ask`, registered only when `DISCORD_RYZOME_ASK` is on and the bot signs
+ * in to Ryzome. The run it starts is not held to the story's bundle, so the
+ * description says where the command belongs for now.
+ */
+const askCommand = {
+	type: 1,
+	name: "ask",
+	description:
+		"Test servers only: ask Ryzome's AI a question with this story's bundle attached",
+	options: [
+		{
+			type: CommandOptionType.String,
+			name: "question",
+			description: "Your question",
+			required: true,
+			min_length: 1,
+			max_length: QUESTION_MAX_LENGTH,
+		},
+	],
+} as const;
+
+export const askGuildCommands = [...signInGuildCommands, askCommand] as const;
+
+export type GuildCommands =
+	| typeof guildCommands
+	| typeof signInGuildCommands
+	| typeof askGuildCommands;

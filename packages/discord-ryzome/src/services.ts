@@ -1,3 +1,4 @@
+import type { AskLibrary } from "./ask-library.js";
 import type { RyzomeConnection } from "./connection.js";
 import type { DiscordApi } from "./discord-api.js";
 import type { CommandInteraction } from "./interaction.js";
@@ -20,6 +21,8 @@ export interface BotServices {
 	logger: Logger;
 	/** The server's sign-in to Ryzome. Absent when the bot uses an API key. */
 	connection?: RyzomeConnection;
+	/** Present only while `/ask` is on. Without it the command is unknown. */
+	ask?: AskLibrary;
 }
 
 /**

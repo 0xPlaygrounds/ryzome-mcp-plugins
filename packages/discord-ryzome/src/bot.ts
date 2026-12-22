@@ -1,6 +1,7 @@
 import { RyzomeClient } from "@ryzome-ai/ryzome-core";
 import { createAbsenceStore } from "./absence-store.js";
-import { signInGuildCommands } from "./commands.js";
+import { type AskLibrary, createAskLibrary } from "./ask-library.js";
+import { askGuildCommands, signInGuildCommands } from "./commands.js";
 import type { BotConfig, Startup } from "./config.js";
 import { createRyzomeConnection, type RyzomeConnection } from "./connection.js";
 import { createDiscordApi, DiscordApiError } from "./discord-api.js";
@@ -17,8 +18,13 @@ import {
 	createSetupRouter,
 	type InteractionRouter,
 } from "./router.js";
-import { createAccountCheck, createSignedInGateway } from "./ryzome-gateway.js";
-import { createRyzomeOAuth } from "./ryzome-oauth.js";
+import {
+	createAccountCheck,
+	createSignedInAskGateway,
+	createSignedInGateway,
+} from "./ryzome-gateway.js";
+import { createRyzomeOAuth, SCOPES_WITH_ASK } from "./ryzome-oauth.js";
+import { createRunCalls } from "./ryzome-runs.js";
 import { createFileDownloader } from "./save-file.js";
 import { createBotServer } from "./server.js";
 import { createSignatureVerifier, refuseEverySignature } from "./signature.js";
@@ -33,7 +39,10 @@ export interface BotSettings {
 	onStep?: (step: string) => void;
 	/** Used for Discord and for Ryzome's sign-in service. */
 	fetch?: typeof fetch;
-	/** The wait between attempts to register the commands. */
+	/**
+	 * The wait between attempts to register the commands, and between two
+	 * looks at a run that `/ask` started.
+	 */
 	sleep?: (milliseconds: number) => Promise<void>;
 }
 
@@ -82,6 +91,17 @@ async function serve(
 	const { logger } = settings;
 	const { credential, guildId } = config;
 
+	// `/ask` needs the sign-in: a run is refused to an API key. With a key the
+	// setting changes nothing but this one line.
+	const askOn = config.ask && credential.mode === "signIn";
+
+	if (config.ask && !askOn) {
+		logger.info("ask_off", { outcome: "needs-sign-in" });
+	}
+
+	/** Aborted when the bot stops, so no question keeps waiting for its run. */
+	const stopping = new AbortController();
+
 	settings.onStep?.("open-store");
 
 	const store = openStoryStore(config.databasePath);
@@ -93,13 +113,19 @@ async function serve(
 		botToken: config.botToken,
 		guildId,
 		storyForumChannelId: config.storyForumChannelId,
-		commands: credential.mode === "signIn" ? signInGuildCommands : undefined,
+		commands:
+			credential.mode === "signIn"
+				? askOn
+					? askGuildCommands
+					: signInGuildCommands
+				: undefined,
 		fetch: settings.fetch,
 		sleep: settings.sleep,
 	});
 
 	let ryzome: RyzomeGateway;
 	let connection: RyzomeConnection | undefined;
+	let ask: AskLibrary | undefined;
 
 	if (credential.mode === "apiKey") {
 		// Only this key is used. It is passed in API-key mode explicitly, so no
@@ -111,13 +137,16 @@ async function serve(
 			appUrl: config.ryzomeAppUrl,
 		});
 	} else {
-		const clientFor = (accessToken: string) =>
-			new RyzomeClient({
+		const clientSettings = (accessToken: string) =>
+			({
 				accessToken,
 				authMode: "bearer",
 				apiUrl: config.ryzomeApiUrl,
 				appUrl: config.ryzomeAppUrl,
-			});
+			}) as const;
+
+		const clientFor = (accessToken: string) =>
+			new RyzomeClient(clientSettings(accessToken));
 
 		connection = createRyzomeConnection({
 			grants: createGrantStore(records),
@@ -126,6 +155,9 @@ async function serve(
 				issuer: credential.issuer,
 				clientId: credential.clientId,
 				callbackUrl: credential.callbackUrl,
+				// With `/ask` on the bot asks for more, and a sign-in approved
+				// without it ends at the first hourly check.
+				scopes: askOn ? SCOPES_WITH_ASK : undefined,
 				fetch: settings.fetch,
 			}),
 			stories: store,
@@ -135,6 +167,16 @@ async function serve(
 		});
 
 		ryzome = createSignedInGateway(guildId, connection, clientFor);
+
+		if (askOn) {
+			ask = createAskLibrary(
+				createSignedInAskGateway(guildId, connection, (accessToken) => ({
+					conversations: clientFor(accessToken),
+					runs: createRunCalls(clientSettings(accessToken)),
+				})),
+				{ stopped: stopping.signal, sleep: settings.sleep },
+			);
+		}
 	}
 
 	const serveCommands = createInteractionRouter({
@@ -147,6 +189,7 @@ async function serve(
 		limits: createUsageLimits(),
 		logger,
 		connection,
+		ask,
 	});
 
 	const refuseCommands = createSetupRouter();
@@ -266,6 +309,9 @@ async function serve(
 		port,
 		async stop(waitMs) {
 			clearInterval(timer);
+			// A question that waits on its run answers "restarting" and deletes
+			// its conversation, inside the time the server gives work under way.
+			stopping.abort();
 			await server.close(waitMs);
 			// A refresh under way is left to finish, so its new token is stored.
 			await lastRun;

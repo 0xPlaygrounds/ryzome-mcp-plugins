@@ -1,38 +1,61 @@
 import { RyzomeApiError, type RyzomeClient } from "@ryzome-ai/ryzome-core";
+import type {
+	AskGateway,
+	ConversationCalls,
+	MessageRead,
+} from "./ask-library.js";
 import type { AccountCheck, RyzomeConnection } from "./connection.js";
+import { type RunCalls, RyzomeRunError } from "./ryzome-runs.js";
 import type { RyzomeGateway } from "./story-library.js";
 
 /** Builds a Ryzome client that acts with one access token. */
 export type RyzomeClientFactory<Client> = (accessToken: string) => Client;
 
+type SignedInConnection = Pick<
+	RyzomeConnection,
+	"accessToken" | "forgetAccessToken"
+>;
+
 /**
- * The bot's Ryzome calls in sign-in mode. Every call gets a current access
+ * Makes one Ryzome call in sign-in mode. Every call gets a current access
  * token from the server's grant first, so a token is never used past its end
  * and no call can reach Ryzome while the server is disconnected.
  */
-export function createSignedInGateway(
+function createSignedInCaller<Client>(
 	guildId: string,
-	connection: Pick<RyzomeConnection, "accessToken" | "forgetAccessToken">,
-	clientFor: RyzomeClientFactory<RyzomeGateway>,
-): RyzomeGateway {
-	const call = async <Result>(
-		use: (client: RyzomeGateway) => Promise<Result>,
+	connection: SignedInConnection,
+	clientFor: RyzomeClientFactory<Client>,
+) {
+	return async <Result>(
+		use: (client: Client) => Promise<Result>,
 	): Promise<Result> => {
 		const client = clientFor(await connection.accessToken(guildId));
 
 		try {
 			return await use(client);
 		} catch (cause) {
+			const refused =
+				cause instanceof RyzomeApiError || cause instanceof RyzomeRunError;
+
 			// Ryzome no longer accepts this token, for example because the sign-in
 			// was cancelled on Ryzome's side. Dropping it makes the next command
 			// refresh, which settles whether the sign-in still stands.
-			if (cause instanceof RyzomeApiError && cause.status === 401) {
+			if (refused && cause.status === 401) {
 				connection.forgetAccessToken(guildId);
 			}
 
 			throw cause;
 		}
 	};
+}
+
+/** The bot's Ryzome calls for `/story new` and `/save` in sign-in mode. */
+export function createSignedInGateway(
+	guildId: string,
+	connection: SignedInConnection,
+	clientFor: RyzomeClientFactory<RyzomeGateway>,
+): RyzomeGateway {
+	const call = createSignedInCaller(guildId, connection, clientFor);
 
 	return {
 		createBundle: (...input) => call((client) => client.createBundle(...input)),
@@ -42,6 +65,38 @@ export function createSignedInGateway(
 		requestUploadUrl: (...input) =>
 			call((client) => client.requestUploadUrl(...input)),
 		uploadFile: (...input) => call((client) => client.uploadFile(...input)),
+	};
+}
+
+/** The two clients `/ask` calls through, both acting with one access token. */
+export interface AskClients {
+	conversations: ConversationCalls;
+	runs: RunCalls;
+}
+
+/** The bot's Ryzome calls for `/ask`. It exists in sign-in mode only. */
+export function createSignedInAskGateway(
+	guildId: string,
+	connection: SignedInConnection,
+	clientFor: RyzomeClientFactory<AskClients>,
+): AskGateway {
+	const call = createSignedInCaller(guildId, connection, clientFor);
+
+	return {
+		createConversation: (...input) =>
+			call(({ conversations }) => conversations.createConversation(...input)),
+		addConversationMessage: (...input) =>
+			call<MessageRead>(({ conversations }) =>
+				conversations.addConversationMessage(...input),
+			),
+		listConversationMessages: (...input) =>
+			call(({ conversations }) =>
+				conversations.listConversationMessages(...input),
+			),
+		deleteConversations: (...input) =>
+			call(({ conversations }) => conversations.deleteConversations(...input)),
+		startRun: (...input) => call(({ runs }) => runs.startRun(...input)),
+		getRun: (...input) => call(({ runs }) => runs.getRun(...input)),
 	};
 }
 

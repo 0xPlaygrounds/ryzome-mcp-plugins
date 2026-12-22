@@ -1,6 +1,7 @@
 import { RyzomeApiError } from "@ryzome-ai/ryzome-core";
 import type { MissingSetting } from "./config.js";
 import { DiscordApiError } from "./discord-api.js";
+import { RyzomeRunError } from "./ryzome-runs.js";
 
 /**
  * Everything a log line may carry. The set is closed on purpose: there is no
@@ -64,6 +65,10 @@ export function createLogger(
 export function describeFailure(cause: unknown): LogFields {
 	if (cause instanceof RyzomeApiError) {
 		return { stage: `ryzome:${cause.stage}`, status: cause.status };
+	}
+
+	if (cause instanceof RyzomeRunError) {
+		return { stage: `ryzome:${cause.operation}`, status: cause.status };
 	}
 
 	if (cause instanceof DiscordApiError) {

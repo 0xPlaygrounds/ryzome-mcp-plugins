@@ -7,8 +7,11 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 const USER_AGENT =
 	"DiscordBot (https://github.com/0xPlaygrounds/ryzome-mcp-plugins, 0.1)";
 
-/** Message flag that stops Discord from unfurling the bundle link into a preview. */
+/** Message flag that stops Discord from unfurling a link into a preview. */
 const SUPPRESS_EMBEDS = 1 << 2;
+
+/** Message flag for a message only the person who ran the command can see. */
+const EPHEMERAL = 1 << 6;
 
 /** Nothing the bot posts may ping a member, a role or everyone. */
 const NO_MENTIONS = { parse: [] };
@@ -32,6 +35,7 @@ export type DiscordOperation =
 	| "getStoryForum"
 	| "createStoryPost"
 	| "editReply"
+	| "followUp"
 	| "listGuilds"
 	| "getApplication";
 
@@ -82,6 +86,20 @@ export interface DiscordApi {
 	createStoryPost(post: StoryPost): Promise<string>;
 	/** Replaces the private "working" reply of a deferred interaction. */
 	editReply(interactionToken: string, content: string): Promise<void>;
+	/**
+	 * Replaces the private "working" reply with text the bot did not write
+	 * itself. No link in it gets a preview.
+	 */
+	replyWithoutPreviews(
+		interactionToken: string,
+		content: string,
+	): Promise<void>;
+	/**
+	 * Sends one more private message after the reply, also without previews.
+	 * The reply must have been replaced first: until then Discord takes a
+	 * follow-up for the reply itself.
+	 */
+	followUpPrivately(interactionToken: string, content: string): Promise<void>;
 }
 
 export interface DiscordApiSettings {
@@ -179,16 +197,42 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 			withBotToken: true,
 		});
 
-	const editReplyOnce = (interactionToken: string, content: string) =>
+	// The token comes from the signed payload. It is encoded anyway, so it can
+	// only ever be one segment of the path.
+	const webhookPath = (interactionToken: string) =>
+		`/webhooks/${settings.applicationId}/${encodeURIComponent(interactionToken)}`;
+
+	const editReplyOnce = (
+		interactionToken: string,
+		content: string,
+		flags?: number,
+	) =>
 		request({
 			operation: "editReply",
 			method: "PATCH",
-			// The token comes from the signed payload. It is encoded anyway, so it
-			// can only ever be one segment of the path.
-			path: `/webhooks/${settings.applicationId}/${encodeURIComponent(interactionToken)}/messages/@original`,
-			body: JSON.stringify({ content, allowed_mentions: NO_MENTIONS }),
+			path: `${webhookPath(interactionToken)}/messages/@original`,
+			body: JSON.stringify({ content, allowed_mentions: NO_MENTIONS, flags }),
 			withBotToken: false,
 		});
+
+	const editReply = async (
+		interactionToken: string,
+		content: string,
+		flags?: number,
+	) => {
+		try {
+			await editReplyOnce(interactionToken, content, flags);
+		} catch (cause) {
+			// A reply edited before Discord has stored the deferred answer is
+			// not found yet. One later attempt covers that race.
+			const tooEarly = cause instanceof DiscordApiError && cause.status === 404;
+
+			if (!tooEarly) throw cause;
+
+			await sleep(1000);
+			await editReplyOnce(interactionToken, content, flags);
+		}
+	};
 
 	return {
 		async registerGuildCommands() {
@@ -287,20 +331,24 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 			return createdPostSchema.parse(await response.json()).id;
 		},
 
-		async editReply(interactionToken, content) {
-			try {
-				await editReplyOnce(interactionToken, content);
-			} catch (cause) {
-				// A reply edited before Discord has stored the deferred answer is
-				// not found yet. One later attempt covers that race.
-				const tooEarly =
-					cause instanceof DiscordApiError && cause.status === 404;
+		editReply: (interactionToken, content) =>
+			editReply(interactionToken, content),
 
-				if (!tooEarly) throw cause;
+		replyWithoutPreviews: (interactionToken, content) =>
+			editReply(interactionToken, content, SUPPRESS_EMBEDS),
 
-				await sleep(1000);
-				await editReplyOnce(interactionToken, content);
-			}
+		async followUpPrivately(interactionToken, content) {
+			await request({
+				operation: "followUp",
+				method: "POST",
+				path: webhookPath(interactionToken),
+				body: JSON.stringify({
+					content,
+					allowed_mentions: NO_MENTIONS,
+					flags: EPHEMERAL | SUPPRESS_EMBEDS,
+				}),
+				withBotToken: false,
+			});
 		},
 	};
 }

@@ -32,7 +32,14 @@ export function canManageServer(permissions: string | undefined): boolean {
 	return (BigInt(permissions) & (ADMINISTRATOR | MANAGE_SERVER)) !== 0n;
 }
 
-function statusMessage(status: ConnectionStatus): string {
+/**
+ * Said wherever the bot shows that `/ask` is on. The run is not held to one
+ * story, so nobody should take the command for more than a trial.
+ */
+export const ASK_WARNING =
+	"/ask is for test servers only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.";
+
+function statusMessage(status: ConnectionStatus, askOn: boolean): string {
 	switch (status.state) {
 		case "not-connected":
 			return "Ryzome isn't connected yet. Someone with Manage Server needs to run /ryzome connect.";
@@ -44,7 +51,9 @@ function statusMessage(status: ConnectionStatus): string {
 			return [
 				`Ryzome is connected, since <t:${since}:f>.`,
 				`Permissions: \`${status.scope}\``,
-				"Commands on: /story new, /save.",
+				askOn
+					? `Commands on: /story new, /save, /ask.\n${ASK_WARNING}`
+					: "Commands on: /story new, /save.",
 			].join("\n");
 		}
 	}
@@ -96,7 +105,9 @@ export function handleRyzome(
 			return privateMessage("Only editors can use this command.");
 		}
 
-		return privateMessage(statusMessage(connection.status(guildId)));
+		return privateMessage(
+			statusMessage(connection.status(guildId), services.ask !== undefined),
+		);
 	}
 
 	if (subcommand.name !== "connect" && subcommand.name !== "disconnect") {
