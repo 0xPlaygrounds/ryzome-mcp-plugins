@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SIGN_INS_PER_HOUR } from "../pending-sign-ins.js";
 import { createInteractionRouter, createSetupRouter } from "../router.js";
 import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
+import { USAGE_LIMITS } from "../usage-limits.js";
 import {
 	ACCESS_TOKEN_SECONDS,
 	ISSUER,
@@ -213,6 +214,21 @@ describe("story commands in sign-in mode", () => {
 		expect(discord.findForumTagId).not.toHaveBeenCalled();
 		expect(library.createStoryBundle).not.toHaveBeenCalled();
 		expect(library.addLink).not.toHaveBeenCalled();
+	});
+
+	it("are not counted against the limits while they are refused for the missing sign-in", async () => {
+		const { route, fixture, library } = signInServices();
+		const run = () => route(receivedCommand(storyNewCommand("city budget")));
+
+		// As many refusals as the member may open stories in an hour.
+		for (let use = 1; use <= USAGE_LIMITS["story new"].member.uses; use += 1) {
+			expect(contentOf(run()), `use ${use}`).toBe(DISCONNECTED_MESSAGE);
+		}
+
+		await fixture.signIn();
+		await run().followUp?.();
+
+		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});
 
 	it("run once the server is connected", async () => {

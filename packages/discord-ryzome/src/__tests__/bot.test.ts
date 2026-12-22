@@ -9,6 +9,7 @@ import { REMOVAL_CHECK_INTERVAL_MS } from "../removal-check.js";
 import {
 	CLIENT_ID,
 	discordSigner,
+	fakeSignInServer,
 	ISSUER,
 	START_TIME,
 	signInFixture,
@@ -184,6 +185,41 @@ describe("startBot", () => {
 				String(url).includes("/users/@me/guilds"),
 			),
 		).toHaveLength(1);
+	});
+
+	it("gives a signed /ryzome connect that is sent again no second sign-in link, so the first link still works", async () => {
+		const ryzome = fakeSignInServer();
+
+		const bot = await start(signInEnvironment(), (input, init) =>
+			String(input).startsWith(ISSUER)
+				? ryzome.fetch(input, init)
+				: inItsServer(input, init),
+		);
+
+		// The same signed request twice, as someone who captured it would send it.
+		const body = JSON.stringify(connectCommand);
+		const headers = signer.headersFor(body);
+
+		const send = () =>
+			fetch(`${bot.url}/interactions`, { method: "POST", headers, body });
+
+		const first = await send();
+		const repeat = await send();
+
+		expect(first.status).toBe(200);
+		expect(repeat.status).toBe(409);
+		expect(await repeat.text()).toBe("");
+
+		const reply = await first.json();
+		const [, link] = /<(https:[^>]+)>/.exec(reply.data.content) ?? [];
+
+		// A second link would have ended the first one. It still signs in.
+		const approval = ryzome.approve(link ?? "");
+		const query = new URLSearchParams({ ...approval, iss: ISSUER });
+		const landed = await fetch(`${bot.url}/oauth/callback?${query}`);
+
+		expect(landed.status).toBe(200);
+		expect(ryzome.requestsTo("token", "authorization_code")).toHaveLength(1);
 	});
 
 	it("with an API key, registers no /ryzome and serves no callback", async () => {
