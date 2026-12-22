@@ -81,9 +81,9 @@ With `/ask` on, each question sends Ryzome:
 - a request to start one run of Ryzome's AI on that message, in Chat mode
 - a request every 2 seconds for the state of that run, for up to 10 minutes
 - a request for the conversation's messages, to read the answer
-- a request to delete the conversation. The bot sends it after every question, answered or not. Ryzome's answer to it is all the bot knows about the delete.
+- a request to delete the conversation, once no run can be going in it: the bot saw the run end, or it started none. Ryzome's answer to it is all the bot knows about the delete. When a run may still be going, the bot sends no delete.
 
-**What a run does is not the bot's to decide.** The bot attaches one bundle to the question. The run itself acts with every permission of the sign-in: it can read and edit everything in the connected Ryzome account, and it can use the web. The bot cannot narrow a run to one story, and it cannot cancel one. A run the bot has stopped waiting for can go on in Ryzome. This is why `/ask` is for test servers whose Ryzome account holds only test material.
+**What a run does is not the bot's to decide.** The bot attaches one bundle to the question. The run itself acts with every permission of the sign-in: it can read and edit everything in the connected Ryzome account, and it can use the web. The bot cannot narrow a run to one story, and it cannot cancel one. A run the bot has stopped waiting for can go on in Ryzome. The bot then leaves the conversation in the account, so that the run is not hidden from whoever holds the account. This is why `/ask` is for test servers whose Ryzome account holds only test material.
 
 With sign-in the bot also sends Ryzome's sign-in service:
 
@@ -112,7 +112,7 @@ The bot does not send Ryzome any Discord ID, and nothing that says which member 
 
 One JSON line per event, written to standard output, where the host collects it. A line can hold only these fields: the time, the event's name, the command's name, the outcome, the failing step, an HTTP status, Discord's own error code, the name of an error's type, a duration, a byte count, the number of a retried attempt, the server ID, the post ID, the command's ID, at startup the port and the operating-system user ID the bot runs as, and, while the bot waits to be set up, the names of the variables that are not set.
 
-The lines also record the outcome of each hourly check and, with sign-in, of each sign-in, refresh and disconnect, with the server ID. With `/ask` on they record the outcome of each question: answered or not, the failing step, an HTTP status, the duration, and the server and post IDs. A request to the callback address that names no sign-in link the bot knows is not logged at all.
+The lines also record the outcome of each hourly check and, with sign-in, of each sign-in, refresh and disconnect, with the server ID. With `/ask` on they record the outcome of each question: answered or not, the failing step, an HTTP status, the duration, the server and post IDs, and whether its conversation was left in the account. A request to the callback address that names no sign-in link the bot knows is not logged at all.
 
 The list is closed in the code (`src/log.ts`). There is no field for a slug, a link, a title, a file name, a question, an answer, a Discord user ID, a token, a key or an error message.
 
@@ -126,9 +126,9 @@ With sign-in, Ryzome's refresh token is stored only sealed, and its access token
 
 ## Removing things
 
-- The bot has no command that deletes a story, a link or a file, and it never deletes anything in Discord. In Ryzome it asks for one kind of delete only, and only with `/ask` on: the conversation that each question made.
+- The bot has no command that deletes a story, a link or a file, and it never deletes anything in Discord. In Ryzome it asks for one kind of delete only, and only with `/ask` on: the conversation a question made, once no run can be going in it.
 - With `/ask` on, a run of Ryzome's AI can itself edit what is in the connected account. The bot does not limit that. See "What a run does is not the bot's to decide" above.
-- If the delete of a question's conversation fails, the reply says so. The conversation, titled "Asked from Discord", then stays in the account with the question and whatever was answered, until whoever holds the account removes it there.
+- The conversation of a question stays in the account in two cases, and the reply says so in both. One is a run that may still be going: the bot stopped waiting after 10 minutes or at a restart, Ryzome refused a look at the run, or the bot cannot tell whether the run was started. The other is a delete that failed. The conversation, titled "Asked from Discord", then holds the question and whatever the run writes, until whoever holds the account removes it there.
 - With sign-in, `/ryzome disconnect` ends the sign-in: the bot asks Ryzome to cancel it, and deletes its own rows for the server, which are the sign-in and the story rows. The forum posts and the bundles stay, and `/save` no longer works in the older posts. To end a sign-in, run `/ryzome disconnect`.
 - A link or file saved to a bundle is removed in Ryzome, by whoever holds the Ryzome account.
 - After a file is saved there are two copies, one in Discord and one in Ryzome. Deleting one does not delete the other.

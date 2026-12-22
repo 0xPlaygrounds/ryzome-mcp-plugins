@@ -309,8 +309,8 @@ async function serve(
 		port,
 		async stop(waitMs) {
 			clearInterval(timer);
-			// A question that waits on its run answers "restarting" and deletes
-			// its conversation, inside the time the server gives work under way.
+			// A question that waits on its run answers "restarting", inside the
+			// time the server gives work under way, and starts no run from now on.
 			stopping.abort();
 			await server.close(waitMs);
 			// A refresh under way is left to finish, so its new token is stored.

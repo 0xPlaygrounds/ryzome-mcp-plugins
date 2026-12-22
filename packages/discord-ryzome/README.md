@@ -70,7 +70,7 @@ For each question the bot:
 3. Starts one run of Ryzome's AI on the question, in Chat mode.
 4. Looks every 2 seconds whether the run has ended, for up to 10 minutes.
 5. Posts the answer as a private reply. Discord takes 2,000 characters in one message, so a long answer is split over up to four messages, and a longer one is cut and says so. Link previews are off, and a link the AI wrote as `[text](address)` is shown with its address.
-6. Asks Ryzome to delete the conversation, whether the question was answered or not. If the delete fails, the reply says so and names the conversation's title.
+6. Asks Ryzome to delete the conversation, once no run can be going in it: the bot saw the run end, or it started none. If the delete fails, the reply says so and names the conversation's title.
 
 The answer is the AI's text as Ryzome returns it. The bot does not check it. The bot keeps neither the question nor the answer.
 
@@ -79,6 +79,7 @@ The answer is the AI's text as Ryzome returns it. The bot does not check it. The
 **What the bot cannot do.**
 
 - It cannot cancel a run. When the bot stops waiting, after 10 minutes or because it is restarting, the run may go on in Ryzome and use credits. The reply says so.
+- It does not delete the conversation of a run that may still be going, because the conversation is where the run can be seen. That is the case when the bot stopped waiting, when Ryzome refused a look at the run, and when the bot cannot tell whether the run was started. The conversation then stays in the Ryzome account under the title "Asked from Discord", with the question and whatever the run writes, and the reply says so. Whoever holds the account removes it there.
 - It cannot run `/ask` with an API key. With `RYZOME_API_KEY` the command is not registered, and the log has one `ask_off` line.
 
 Each question spends AI credits of the connected Ryzome account. A member has one question under way at a time, and a server at most three.
@@ -159,7 +160,7 @@ The secrets are typed into the host by the account owner. Keep them, and all ser
 - **Kept in memory only, with `/ask` on:** a question and its answer while the question is under way, the Discord user ID of each member with a question under way, and the times of recent questions per member and per server. A member's count is dropped 10 minutes after their last counted `/ask`. Neither a question nor an answer is written to the SQLite file or to the logs.
 - **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, Discord's own error code, the name of an error's type, a duration, a byte count, the number of a retried attempt, the server, post and interaction IDs, and at startup the port and the operating-system user ID the bot runs as. Slugs, links, file names, Discord user IDs, tokens and error messages are not logged.
 - **Logged with sign-in:** the outcome of each sign-in, refresh, disconnect and removal check, with the server ID. Tokens, one-time codes, sign-in links and the member's ID are not logged. A request to the callback address that names no sign-in link the bot knows is not logged at all.
-- **Logged with `/ask` on:** the outcome of each question, with the failing step, an HTTP status, the duration and the server and post IDs. The question, the answer and the member's ID are not logged.
+- **Logged with `/ask` on:** the outcome of each question, with the failing step, an HTTP status, the duration and the server and post IDs, and a line when its conversation was left in the account or could not be deleted. The question, the answer and the member's ID are not logged.
 - **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts, and with sign-in the server has to run `/ryzome connect` again. Open a new post with `/story new`.
 
 ### How a sign-in is kept alive, and how it ends
@@ -202,7 +203,7 @@ pnpm --filter "@ryzome-ai/discord-ryzome..." build
 pnpm --filter @ryzome-ai/discord-ryzome start
 ```
 
-`GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits. A question that is still waiting for its answer is told that the bot is restarting, and the bot asks Ryzome to delete its conversation as after any question.
+`GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits. A question that is still waiting for its answer is told that the bot is restarting. Its run goes on at Ryzome, so its conversation stays in the account. A question whose run was not started yet starts none.
 
 The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself, see [DEPLOY.md](./DEPLOY.md).
 

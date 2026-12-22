@@ -131,7 +131,9 @@ Switching the variable on or off ends the server's sign-in, because the bot then
 
 To switch it off, remove the variable, deploy, and run `/ryzome connect` again.
 
-When the service is told to stop, a question that is still waiting is told that the bot is restarting, and the bot asks Ryzome to delete its conversation. The run is not cancelled and may go on in Ryzome.
+When the earlier sign-in is ended this way, the log has `grant_refresh` with the outcome `broken` and the stage `other-permissions`. If the stage reads `other-permissions:cancel-not-confirmed`, Ryzome did not confirm the cancel. The bot no longer uses that sign-in, but it may still be valid at Ryzome, with the permissions it was approved under. Ending it there is then a step on Ryzome's side, for whoever administers the sign-in app.
+
+When the service is told to stop, a question that is still waiting is told that the bot is restarting. Its run is not cancelled and may go on in Ryzome. So the bot leaves the run's conversation in the account, titled "Asked from Discord", and logs `ask` with the outcome `conversation-kept`. Every deploy is such a stop. A question whose run was not started yet starts none.
 
 ### Stopping it
 
