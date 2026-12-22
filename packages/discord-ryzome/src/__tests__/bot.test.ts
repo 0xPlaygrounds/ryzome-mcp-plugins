@@ -6,9 +6,14 @@ import { KEEP_ALIVE_AFTER_MS } from "../connection.js";
 import { DiscordApiError, ForeignTokenError } from "../discord-api.js";
 import { createLogger } from "../log.js";
 import { REMOVAL_CHECK_INTERVAL_MS } from "../removal-check.js";
+import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
+import { SCOPES_WITH_ASK } from "../ryzome-oauth.js";
+import { fakeRyzome, RYZOME_API_URL, RYZOME_APP_URL } from "./fake-ryzome.js";
 import {
+	ASK_SCOPE,
 	CLIENT_ID,
 	discordSigner,
+	FULL_SCOPE,
 	fakeSignInServer,
 	ISSUER,
 	START_TIME,
@@ -68,7 +73,28 @@ const connectCommand = {
 	data: { name: "ryzome", options: [{ type: 1, name: "connect" }] },
 };
 
-type SentInteraction = { type: 1 } | typeof connectCommand;
+const statusCommand = {
+	...connectCommand,
+	id: "700000000000000012",
+	data: { name: "ryzome", options: [{ type: 1, name: "status" }] },
+};
+
+/** `/ask` as an editor sends it from the story post on record. */
+const askCommand = {
+	...connectCommand,
+	id: "700000000000000013",
+	channel_id: STORY_THREAD_ID,
+	data: {
+		name: "ask",
+		options: [{ type: 3, name: "question", value: "A made-up question?" }],
+	},
+};
+
+type SentInteraction =
+	| { type: 1 }
+	| typeof connectCommand
+	| typeof statusCommand
+	| typeof askCommand;
 
 let running: RunningBot | undefined;
 
@@ -85,15 +111,19 @@ const inItsServer: typeof fetch = async (input) => {
 		: Response.json([]);
 };
 
-async function start(env: NodeJS.ProcessEnv, answer = inItsServer) {
+async function start(
+	env: NodeJS.ProcessEnv,
+	answer = inItsServer,
+	// A refused registration is tried again without the wait in between.
+	sleep: (milliseconds: number) => Promise<void> = async () => {},
+) {
 	const logLines: string[] = [];
 	const send = vi.fn<typeof fetch>(answer);
 
 	running = await startBot(onFreePort(loadConfig(env)), {
 		logger: createLogger((line) => logLines.push(line)),
 		fetch: send,
-		// A refused registration is tried again without the wait in between.
-		sleep: async () => {},
+		sleep,
 	});
 
 	const url = `http://127.0.0.1:${running.port}`;
@@ -519,5 +549,248 @@ describe("startBot with a sign-in that has been idle", () => {
 		expect(refreshes(install).map((sent) => sent.fields.refresh_token)).toEqual(
 			["made-up-refresh-token-1", "made-up-refresh-token-2"],
 		);
+	});
+});
+
+/** The scopes a sign-in link of the running bot asks for. */
+async function scopesAskedFor(bot: Awaited<ReturnType<typeof start>>) {
+	const reply = await (await bot.interact(connectCommand)).json();
+	const [, link] = /<(https:[^>]+)>/.exec(reply.data.content) ?? [];
+
+	return new URL(link ?? "").searchParams.get("scope");
+}
+
+/**
+ * A copy with `/ask` on whose file holds a story and a sign-in with all ten
+ * permissions, a Discord the bot is in, and a fake Ryzome behind the global
+ * `fetch`, which ryzome-core's client uses.
+ */
+async function installWithAsk() {
+	const env = {
+		...signInEnvironment(),
+		DISCORD_RYZOME_ASK: "on",
+		RYZOME_API_URL,
+		RYZOME_APP_URL,
+	};
+
+	const install = signInFixture({
+		path: env.DISCORD_RYZOME_DB_PATH,
+		scopes: SCOPES_WITH_ASK,
+	});
+
+	install.server.grant.scope = ASK_SCOPE;
+	await install.signIn();
+	install.stories.link({
+		guildId: GUILD_ID,
+		threadId: STORY_THREAD_ID,
+		bundleId: BUNDLE_ID,
+	});
+
+	const ryzome = fakeRyzome();
+
+	vi.stubGlobal("fetch", ryzome.fetch);
+
+	const answer: typeof fetch = (input, init) =>
+		String(input).startsWith(ISSUER)
+			? install.server.fetch(input, init)
+			: inItsServer(input, init);
+
+	/** What the bot sent to Discord for the interaction, in order. */
+	const posted = (bot: Awaited<ReturnType<typeof start>>) =>
+		bot.send.mock.calls
+			.filter(([url]) => String(url).includes("/webhooks/"))
+			.map(([url, init]) => ({
+				method: init?.method,
+				path: String(url).split("/webhooks/")[1],
+				body: JSON.parse(String(init?.body)),
+			}));
+
+	return { env, install, ryzome, answer, posted };
+}
+
+describe("startBot and /ask", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it.each([undefined, "off"])(
+		"with DISCORD_RYZOME_ASK %s, registers the commands and asks for the permissions it did before, and does not know /ask",
+		async (setting) => {
+			const { env, install, discord, answer } = await establishedInstall();
+			const ryzome = fakeRyzome();
+
+			vi.stubGlobal("fetch", ryzome.fetch);
+			discord.botIsInServer = true;
+
+			const bot = await start(
+				{ ...env, DISCORD_RYZOME_ASK: setting, RYZOME_API_URL },
+				answer,
+			);
+
+			const reply = await (await bot.interact(askCommand)).json();
+			const status = await (await bot.interact(statusCommand)).json();
+
+			expect(bot.registered()).toEqual([["story", "save", "ryzome"]]);
+			expect(reply).toEqual({
+				type: 4,
+				data: {
+					content: "I don't know that command.",
+					flags: 64,
+					allowed_mentions: { parse: [] },
+				},
+			});
+			expect(await scopesAskedFor(bot)).toBe(FULL_SCOPE);
+			expect(status.data.content).toContain("Commands on: /story new, /save.");
+			// The sign-in made without /ask stands, and Ryzome's API was not called.
+			expect(install.server.revoked).toEqual([]);
+			expect(install.grants.find(GUILD_ID)?.state).toBe("connected");
+			expect(ryzome.requests).toEqual([]);
+			expect(bot.logLines.join("\n")).not.toContain("ask");
+		},
+	);
+
+	it("with DISCORD_RYZOME_ASK on, registers /ask last and asks for the three permissions on top", async () => {
+		const bot = await start({
+			...signInEnvironment(),
+			DISCORD_RYZOME_ASK: "on",
+		});
+
+		expect(bot.registered()).toEqual([["story", "save", "ryzome", "ask"]]);
+		expect(await scopesAskedFor(bot)).toBe(ASK_SCOPE);
+	});
+
+	it("with DISCORD_RYZOME_ASK on and an API key, starts, registers no /ask and says so in one log line", async () => {
+		const {
+			RYZOME_OAUTH_CLIENT_ID: _clientId,
+			DISCORD_RYZOME_PUBLIC_URL: _publicUrl,
+			DISCORD_RYZOME_TOKEN_KEY: _tokenKey,
+			...discordOnly
+		} = signInEnvironment();
+
+		const bot = await start({
+			...discordOnly,
+			RYZOME_API_KEY: "made-up-ryzome-key",
+			DISCORD_RYZOME_ASK: "on",
+		});
+
+		const reply = await (await bot.interact(askCommand)).json();
+
+		expect(bot.registered()).toEqual([["story", "save"]]);
+		expect(reply.data.content).toBe("I don't know that command.");
+		expect(
+			bot.logLines
+				.map((line) => JSON.parse(line))
+				.filter((line) => line.event === "ask_off"),
+		).toEqual([expect.objectContaining({ outcome: "needs-sign-in" })]);
+	});
+
+	it("answers a question from a story post through Ryzome, privately, and leaves no conversation behind", async () => {
+		const { env, ryzome, answer, posted } = await installWithAsk();
+		const bot = await start(env, answer);
+		const reply = await (await bot.interact(askCommand)).json();
+
+		expect(reply).toEqual({ type: 5, data: { flags: 64 } });
+
+		await vi.waitFor(() => expect(posted(bot)).toHaveLength(1));
+
+		expect(posted(bot)).toEqual([
+			{
+				method: "PATCH",
+				path: `${APPLICATION_ID}/made-up-interaction-token/messages/@original`,
+				body: {
+					content: "A made-up answer.",
+					allowed_mentions: { parse: [] },
+					flags: 4,
+				},
+			},
+		]);
+		expect(ryzome.requests.map((request) => request.route)).toEqual([
+			"createConversation",
+			"addMessage",
+			"startRun",
+			"getRun",
+			"getRun",
+			"listMessages",
+			"deleteConversations",
+		]);
+		expect(ryzome.requestsTo("addMessage")[0]?.body).toMatchObject({
+			context: [{ $oid: BUNDLE_ID }],
+		});
+		expect(ryzome.requestsTo("startRun")[0]?.body).toMatchObject({
+			mode: "chat",
+		});
+		// Every call carried the access token of the server's sign-in.
+		expect(new Set(ryzome.requests.map((sent) => sent.authorization))).toEqual(
+			new Set(["Bearer made-up-access-token-2"]),
+		);
+		expect(ryzome.everyConversationId()).toHaveLength(1);
+		expect(ryzome.liveConversations()).toEqual([]);
+		expect(ryzome.strays).toEqual([]);
+
+		const logged = bot.logLines.join("\n");
+
+		expect(logged).not.toContain("made-up question");
+		expect(logged).not.toContain("A made-up answer");
+		expect(logged).not.toContain("made-up-access-token");
+	});
+
+	it("when /ask is turned on, ends the sign-in that was approved without it, and serves nothing until someone signs in again", async () => {
+		const { env, install, discord, answer } = await establishedInstall();
+		const ryzome = fakeRyzome();
+
+		vi.stubGlobal("fetch", ryzome.fetch);
+		discord.botIsInServer = true;
+
+		const bot = await start(
+			{ ...env, DISCORD_RYZOME_ASK: "on", RYZOME_API_URL },
+			answer,
+		);
+
+		// The first hourly check, at the start, cancels it at Ryzome.
+		await vi.waitFor(() =>
+			expect(install.server.revoked).toEqual(["made-up-refresh-token-1"]),
+		);
+
+		const asked = await (await bot.interact(askCommand)).json();
+		const status = await (await bot.interact(statusCommand)).json();
+
+		expect(install.server.requestsTo("token", "refresh_token")).toEqual([]);
+		expect(asked.data.content).toBe(DISCONNECTED_MESSAGE);
+		expect(status.data.content).toContain("Ryzome is disconnected");
+		expect(ryzome.requests).toEqual([]);
+	});
+
+	it("when it stops while a question waits, says so, deletes the conversation and does not wait for the run", async () => {
+		const { env, ryzome, answer, posted } = await installWithAsk();
+
+		ryzome.behaviour.looksUntilEnd = Number.POSITIVE_INFINITY;
+
+		// Each wait between two looks gives the rest of the bot its turn.
+		const bot = await start(
+			env,
+			answer,
+			() => new Promise((resolve) => setImmediate(resolve)),
+		);
+
+		await bot.interact(askCommand);
+		await vi.waitFor(() =>
+			expect(ryzome.requestsTo("getRun").length).toBeGreaterThan(0),
+		);
+
+		await running?.stop(1000);
+		running = undefined;
+
+		expect(posted(bot)).toEqual([
+			expect.objectContaining({
+				method: "PATCH",
+				body: {
+					content:
+						"The bot is restarting, so I stopped waiting for the answer. I can't cancel the run from here. It may still finish in Ryzome and use credits. Ask again in a minute.",
+					allowed_mentions: { parse: [] },
+				},
+			}),
+		]);
+		expect(ryzome.liveConversations()).toEqual([]);
+		expect(ryzome.strays).toEqual([]);
 	});
 });

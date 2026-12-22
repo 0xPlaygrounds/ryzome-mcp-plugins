@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RyzomeConnection } from "../connection.js";
 import {
 	ACCOUNT_CHECK_TIMEOUT_MS,
+	type AskClients,
 	createAccountCheck,
+	createSignedInAskGateway,
 	createSignedInGateway,
 } from "../ryzome-gateway.js";
+import { RyzomeRunError } from "../ryzome-runs.js";
 import type { RyzomeGateway } from "../story-library.js";
 import { BUNDLE_ID, GUILD_ID } from "./support.js";
 
@@ -77,6 +80,79 @@ describe("createSignedInGateway", () => {
 		expect(connection.forgetAccessToken).not.toHaveBeenCalled();
 
 		await expect(gateway.createDocument(document)).rejects.toMatchObject({
+			status: 401,
+		});
+		expect(connection.forgetAccessToken).toHaveBeenCalledWith(GUILD_ID);
+	});
+});
+
+function askGatewayWith(getRun: AskClients["runs"]["getRun"]) {
+	const connection = {
+		accessToken: vi
+			.fn<RyzomeConnection["accessToken"]>()
+			.mockResolvedValue("made-up-access-token"),
+		forgetAccessToken: vi.fn<RyzomeConnection["forgetAccessToken"]>(),
+	};
+
+	const deleteConversations = vi
+		.fn<AskClients["conversations"]["deleteConversations"]>()
+		.mockResolvedValue(true);
+
+	const clientFor = vi.fn((_accessToken: string) => ({
+		conversations: {
+			createConversation: vi.fn(),
+			addConversationMessage: vi.fn(),
+			listConversationMessages: vi.fn(),
+			deleteConversations,
+		},
+		runs: { startRun: vi.fn(), getRun },
+	}));
+
+	return {
+		connection,
+		clientFor,
+		deleteConversations,
+		gateway: createSignedInAskGateway(GUILD_ID, connection, clientFor),
+	};
+}
+
+describe("createSignedInAskGateway", () => {
+	it("asks for the server's current access token before every call, to a conversation or to a run", async () => {
+		const getRun = vi.fn<AskClients["runs"]["getRun"]>().mockResolvedValue({
+			id: "c".repeat(24),
+			status: "running",
+			failureKind: undefined,
+			resultMessageId: undefined,
+		});
+
+		const { gateway, connection, clientFor, deleteConversations } =
+			askGatewayWith(getRun);
+
+		await gateway.getRun("c".repeat(24));
+		await gateway.deleteConversations(["d".repeat(24)]);
+
+		expect(connection.accessToken).toHaveBeenCalledTimes(2);
+		expect(connection.accessToken).toHaveBeenCalledWith(GUILD_ID);
+		expect(clientFor).toHaveBeenCalledTimes(2);
+		expect(clientFor).toHaveBeenCalledWith("made-up-access-token");
+		expect(getRun).toHaveBeenCalledWith("c".repeat(24));
+		expect(deleteConversations).toHaveBeenCalledWith(["d".repeat(24)]);
+	});
+
+	it("drops the access token when Ryzome answers a run call with 401, and only then", async () => {
+		const failing = vi
+			.fn<AskClients["runs"]["getRun"]>()
+			.mockRejectedValueOnce(new RyzomeRunError("getRun", 403))
+			.mockRejectedValueOnce(new RyzomeRunError("getRun", 401));
+
+		const { gateway, connection } = askGatewayWith(failing);
+
+		await expect(gateway.getRun("c".repeat(24))).rejects.toMatchObject({
+			status: 403,
+		});
+		expect(connection.forgetAccessToken).not.toHaveBeenCalled();
+
+		await expect(gateway.getRun("c".repeat(24))).rejects.toMatchObject({
 			status: 401,
 		});
 		expect(connection.forgetAccessToken).toHaveBeenCalledWith(GUILD_ID);

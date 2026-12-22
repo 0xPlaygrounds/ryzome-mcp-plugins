@@ -4,6 +4,7 @@ import {
 	createRyzomeOAuth,
 	neverLeftTheBot,
 	OAuthError,
+	SCOPES_WITH_ASK,
 } from "../ryzome-oauth.js";
 import { CALLBACK_URL, CLIENT_ID, ISSUER } from "./sign-in-support.js";
 
@@ -45,6 +46,29 @@ afterEach(() => {
 });
 
 describe("createRyzomeOAuth", () => {
+	it("asks for documents and files alone, and for conversations and a run only when told to", () => {
+		const scopeOf = (scopes?: readonly string[]) => {
+			const oauth = createRyzomeOAuth({
+				issuer: ISSUER,
+				clientId: CLIENT_ID,
+				callbackUrl: CALLBACK_URL,
+				scopes,
+			});
+
+			return new URL(
+				oauth.authorizeUrl("made-up-state", "made-up-verifier"),
+			).searchParams.get("scope");
+		};
+
+		const withoutAsk =
+			"openid profile email offline_access documents:read documents:write files:write";
+
+		expect(scopeOf()).toBe(withoutAsk);
+		expect(scopeOf(SCOPES_WITH_ASK)).toBe(
+			`${withoutAsk} conversations:read conversations:write generation:run`,
+		);
+	});
+
 	it("keeps Ryzome's answer out of the error when a call is refused", async () => {
 		const send = vi
 			.fn<typeof fetch>()

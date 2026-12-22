@@ -134,6 +134,28 @@ describe("loadConfig", () => {
 		});
 	});
 
+	it("leaves /ask off unless DISCORD_RYZOME_ASK says on", () => {
+		const withAsk = (value: string | undefined) =>
+			servingConfig({ ...signInEnvironment, DISCORD_RYZOME_ASK: value }).ask;
+
+		expect(withAsk(undefined)).toBe(false);
+		expect(withAsk("")).toBe(false);
+		expect(withAsk("off")).toBe(false);
+		expect(withAsk(" on ")).toBe(true);
+	});
+
+	it("refuses to start with any other word for DISCORD_RYZOME_ASK", () => {
+		for (const word of ["yes", "true", "ON", "1"]) {
+			const error = configErrorFor({
+				...signInEnvironment,
+				DISCORD_RYZOME_ASK: word,
+			});
+
+			expect(error.variables, word).toEqual(["DISCORD_RYZOME_ASK"]);
+			expect(error.message).not.toContain(` ${word}`);
+		}
+	});
+
 	it("refuses to start with both an API key and a sign-in client ID", () => {
 		const error = configErrorFor({
 			...signInEnvironment,

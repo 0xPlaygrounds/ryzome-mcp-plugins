@@ -100,6 +100,66 @@ describe("createDiscordApi", () => {
 		});
 	});
 
+	it("replaces a reply with text it did not write without previews or pings, and tries once more when it is too early", async () => {
+		const { api, sent, sleep } = discordWith(
+			Response.json({ code: 10015 }, { status: 404 }),
+			Response.json({}),
+		);
+
+		await api.replyWithoutPreviews(
+			"made-up-interaction-token",
+			"See https://example.com @everyone",
+		);
+
+		expect(sleep).toHaveBeenCalledOnce();
+		expect(sent(1).method).toBe("PATCH");
+		expect(sent(1).url).toBe(
+			"https://discord.com/api/v10/webhooks/400000000000000001/made-up-interaction-token/messages/@original",
+		);
+		expect(sent(1).headers.has("Authorization")).toBe(false);
+		expect(sent(1).body).toEqual({
+			content: "See https://example.com @everyone",
+			allowed_mentions: { parse: [] },
+			flags: 4,
+		});
+	});
+
+	it("sends a follow-up privately, without previews or pings, with the interaction token alone", async () => {
+		const { api, sent } = discordWith(Response.json({}));
+
+		await api.followUpPrivately("made-up/../token?x=1#y", "More of the answer");
+
+		expect(sent(0).method).toBe("POST");
+		expect(sent(0).url).toBe(
+			"https://discord.com/api/v10/webhooks/400000000000000001/made-up%2F..%2Ftoken%3Fx%3D1%23y",
+		);
+		expect(sent(0).headers.has("Authorization")).toBe(false);
+		expect(sent(0).body).toEqual({
+			content: "More of the answer",
+			allowed_mentions: { parse: [] },
+			// Private, and no previews.
+			flags: 64 | 4,
+		});
+	});
+
+	it("names the follow-up when Discord refuses one, and does not send it again", async () => {
+		const { api, send } = discordWith(
+			Response.json({ code: 50027, message: "made-up words" }, { status: 401 }),
+		);
+
+		const failure = await failureOf(
+			api.followUpPrivately("made-up-interaction-token", "More"),
+		);
+
+		expect(failure).toMatchObject({
+			operation: "followUp",
+			status: 401,
+			code: 50027,
+		});
+		expect(failure.message).not.toContain("made-up words");
+		expect(send).toHaveBeenCalledOnce();
+	});
+
 	it("keeps the interaction token to one segment of the address, whatever it holds", async () => {
 		const { api, sent } = discordWith(Response.json({}));
 

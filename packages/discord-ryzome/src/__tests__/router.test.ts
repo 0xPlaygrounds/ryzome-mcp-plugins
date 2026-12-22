@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AskLibrary } from "../ask-library.js";
 import { parseInteraction } from "../interaction.js";
 import { createInteractionRouter } from "../router.js";
 import {
@@ -8,6 +9,7 @@ import {
 	OTHER_GUILD_ID,
 	OTHER_MEMBER_ID,
 	OTHER_ROLE_ID,
+	OTHER_THREAD_ID,
 	receivedCommand,
 	STORY_THREAD_ID,
 	saveLinkCommand,
@@ -16,6 +18,34 @@ import {
 } from "./support.js";
 
 const EPHEMERAL = 64;
+
+const askCommand = {
+	name: "ask",
+	options: [{ type: 3, name: "question", value: "A made-up question?" }],
+};
+
+/** The services of a copy with `/ask` on, with one story post on record. */
+function servicesWithAsk() {
+	const context = testServices();
+
+	const asking = {
+		ask: vi.fn<AskLibrary["ask"]>().mockResolvedValue({
+			result: { outcome: "answered", answer: "A made-up answer." },
+		}),
+	};
+
+	context.store.link({
+		guildId: GUILD_ID,
+		threadId: STORY_THREAD_ID,
+		bundleId: BUNDLE_ID,
+	});
+
+	return {
+		...context,
+		asking,
+		route: createInteractionRouter({ ...context.services, ask: asking }),
+	};
+}
 
 describe("createInteractionRouter", () => {
 	it("answers Discord's PING with PONG", () => {
@@ -152,6 +182,99 @@ describe("createInteractionRouter", () => {
 			route(receivedCommand(saveLinkCommand("https://example.com/report")))
 				.followUp,
 		).toBeDefined();
+	});
+
+	it("does not know /ask while it is off, and counts nothing for it", () => {
+		const { services, store, discord } = testServices();
+		const route = createInteractionRouter(services);
+
+		store.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+		const outcome = route(receivedCommand(askCommand));
+
+		expect(outcome.reply).toEqual({
+			type: 4,
+			data: {
+				content: "I don't know that command.",
+				flags: EPHEMERAL,
+				allowed_mentions: { parse: [] },
+			},
+		});
+		expect(outcome.followUp).toBeUndefined();
+		expect(services.limits.size).toBe(0);
+		expect(discord.editReply).not.toHaveBeenCalled();
+	});
+
+	it("starts /ask for an editor in a story post while it is on", async () => {
+		const { route, asking, discord } = servicesWithAsk();
+		const outcome = route(receivedCommand(askCommand));
+
+		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
+
+		await outcome.followUp?.();
+
+		expect(asking.ask).toHaveBeenCalledExactlyOnceWith({
+			bundleId: BUNDLE_ID,
+			question: "A made-up question?",
+		});
+		expect(discord.replyWithoutPreviews).toHaveBeenCalledOnce();
+	});
+
+	it("refuses /ask to a member without the Editors role, and from another server", () => {
+		const { route, asking } = servicesWithAsk();
+
+		const refusals = [
+			route(receivedCommand(askCommand, { roles: [OTHER_ROLE_ID] })),
+			route(receivedCommand(askCommand, { guildId: OTHER_GUILD_ID })),
+		];
+
+		for (const outcome of refusals) {
+			expect(outcome.reply).toMatchObject({
+				type: 4,
+				data: { flags: EPHEMERAL },
+			});
+			expect(outcome.followUp).toBeUndefined();
+		}
+
+		expect(asking.ask).not.toHaveBeenCalled();
+	});
+
+	it("holds /ask to five in ten minutes for one member, and counts only one that starts work", () => {
+		const { route, asking } = servicesWithAsk();
+
+		const ask = (memberId: string) =>
+			route(receivedCommand(askCommand, { memberId }));
+
+		// Refused on its own checks: outside a story post.
+		for (let attempt = 0; attempt < 10; attempt += 1) {
+			const outside = route(
+				receivedCommand(askCommand, { channelId: OTHER_THREAD_ID }),
+			);
+
+			expect(outside.followUp).toBeUndefined();
+		}
+
+		for (let use = 0; use < 5; use += 1) {
+			expect(ask(MEMBER_ID).followUp).toBeDefined();
+		}
+
+		const refused = ask(MEMBER_ID);
+
+		expect(refused.followUp).toBeUndefined();
+		expect(refused.reply).toMatchObject({
+			type: 4,
+			data: {
+				content:
+					"You've reached the limit for /ask: 5 in 10 minutes. Try again in about 10 minutes.",
+			},
+		});
+		expect(ask(OTHER_MEMBER_ID).followUp).toBeDefined();
+		// No work was run: a follow-up only starts once the reply is sent.
+		expect(asking.ask).not.toHaveBeenCalled();
 	});
 
 	it("holds /story new to its own limit of five an hour for one member", () => {

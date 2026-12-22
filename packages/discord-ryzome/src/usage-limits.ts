@@ -176,9 +176,16 @@ export function createUsageLimits(): UsageLimits {
 			members.add(memberId);
 			asking.set(guildId, members);
 
+			let finished = false;
+
 			return {
 				started: true,
 				finished() {
+					// Given back once. A second call must not free the place of a
+					// question the member has asked since.
+					if (finished) return;
+
+					finished = true;
 					members.delete(memberId);
 
 					if (members.size === 0) asking.delete(guildId);

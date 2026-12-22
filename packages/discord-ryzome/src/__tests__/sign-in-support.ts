@@ -5,7 +5,11 @@ import { type AccountCheck, createRyzomeConnection } from "../connection.js";
 import { createGrantStore } from "../grant-store.js";
 import { createLogger } from "../log.js";
 import { openRecords } from "../records.js";
-import { createRyzomeOAuth, REQUESTED_SCOPES } from "../ryzome-oauth.js";
+import {
+	createRyzomeOAuth,
+	REQUESTED_SCOPES,
+	SCOPES_WITH_ASK,
+} from "../ryzome-oauth.js";
 import { openStoryStore } from "../story-store.js";
 import { createTokenSeal } from "../token-seal.js";
 import { GUILD_ID, MEMBER_ID, temporaryStorePath } from "./support.js";
@@ -18,6 +22,9 @@ export const CLIENT_ID = "made-up-client-id";
 export const CALLBACK_URL = "https://bot.example/oauth/callback";
 
 export const FULL_SCOPE = REQUESTED_SCOPES.join(" ");
+
+/** What Ryzome grants a copy that has `/ask` on. */
+export const ASK_SCOPE = SCOPES_WITH_ASK.join(" ");
 
 export const TOKEN_KEY = Buffer.alloc(32, 7);
 
@@ -232,6 +239,8 @@ export interface FixtureOptions {
 	path?: string;
 	key?: Buffer;
 	server?: FakeSignInServer;
+	/** The scopes the copy asks for. The ones without `/ask` when left out. */
+	scopes?: readonly string[];
 }
 
 /**
@@ -256,6 +265,7 @@ export function signInFixture(options: FixtureOptions = {}) {
 			issuer: ISSUER,
 			clientId: CLIENT_ID,
 			callbackUrl: CALLBACK_URL,
+			scopes: options.scopes,
 			fetch: server.fetch,
 		}),
 		stories,

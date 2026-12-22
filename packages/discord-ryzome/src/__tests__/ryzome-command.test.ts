@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AskLibrary } from "../ask-library.js";
 import { SIGN_INS_PER_HOUR } from "../pending-sign-ins.js";
 import { createInteractionRouter, createSetupRouter } from "../router.js";
 import { DISCONNECTED_MESSAGE } from "../ryzome-command.js";
@@ -158,6 +159,30 @@ describe("/ryzome status and disconnect", () => {
 
 		expect(connected).toContain("Ryzome is connected");
 		expect(connected).toContain("documents:write");
+		expect(connected.split("\n").at(-1)).toBe(
+			"Commands on: /story new, /save.",
+		);
+		expect(connected).not.toContain("/ask");
+	});
+
+	it("names /ask among the commands while it is on, with what a run of it can reach", async () => {
+		const { services, fixture } = signInServices();
+
+		const route = createInteractionRouter({
+			...services,
+			ask: { ask: vi.fn<AskLibrary["ask"]>() },
+		});
+
+		await fixture.signIn();
+
+		const connected = contentOf(
+			route(receivedCommand(ryzomeCommand("status"))),
+		);
+
+		expect(connected.split("\n").slice(-2)).toEqual([
+			"Commands on: /story new, /save, /ask.",
+			"/ask is for test servers only. A run it starts can read and edit everything in the connected Ryzome account, and it can use the web.",
+		]);
 	});
 
 	it("disconnects for a manager: the sign-in and the story records go", async () => {
@@ -273,6 +298,44 @@ describe("story commands in sign-in mode", () => {
 			expect(fixture.connection.status(GUILD_ID).state).toBe(state);
 		},
 	);
+});
+
+describe("/ask in sign-in mode", () => {
+	it("is refused, with nothing asked or counted, while the server has no working sign-in", async () => {
+		const { services, fixture, store } = signInServices();
+		const asking = { ask: vi.fn<AskLibrary["ask"]>() };
+		const route = createInteractionRouter({ ...services, ask: asking });
+
+		store.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+		const ask = () =>
+			route(
+				receivedCommand({
+					name: "ask",
+					options: [
+						{ type: 3, name: "question", value: "A made-up question?" },
+					],
+				}),
+			);
+
+		// As many refusals as the member may ask in ten minutes.
+		for (let use = 1; use <= USAGE_LIMITS.ask.member.uses; use += 1) {
+			const outcome = ask();
+
+			expect(contentOf(outcome), `use ${use}`).toBe(DISCONNECTED_MESSAGE);
+			expect(outcome.followUp).toBeUndefined();
+		}
+
+		expect(asking.ask).not.toHaveBeenCalled();
+
+		await fixture.signIn();
+
+		expect(ask().followUp).toBeDefined();
+	});
 });
 
 describe("createSetupRouter", () => {

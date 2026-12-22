@@ -34,6 +34,7 @@ describe("createUsageLimits", () => {
 	it.each([
 		["save", 20, 10 * MINUTE],
 		["story new", 5, HOUR],
+		["ask", 5, 10 * MINUTE],
 	] as const)(
 		"lets one member use /%s %i times in its window, and again once the oldest use has left it",
 		(command, uses, windowMs) => {
@@ -68,6 +69,7 @@ describe("createUsageLimits", () => {
 	it.each([
 		["save", 200],
 		["story new", 30],
+		["ask", 60],
 	] as const)(
 		"lets one server use /%s %i times in 24 hours, whoever asks",
 		(command, uses) => {
@@ -180,5 +182,44 @@ describe("createUsageLimits", () => {
 
 		expect(limits.startFileSave()).toBeDefined();
 		expect(limits.startFileSave()).toBeUndefined();
+	});
+
+	it("gives a member one place for a question and a server three, and a place back when its question ends", () => {
+		const limits = createUsageLimits();
+		const first = limits.startAsk(GUILD_ID, MEMBER_ID);
+
+		expect(first.started).toBe(true);
+		expect(limits.startAsk(GUILD_ID, MEMBER_ID)).toEqual({
+			started: false,
+			busy: "member",
+		});
+		// The same member in another server is not held back.
+		expect(limits.startAsk(OTHER_GUILD_ID, MEMBER_ID).started).toBe(true);
+
+		expect(limits.startAsk(GUILD_ID, memberNumber(1)).started).toBe(true);
+		expect(limits.startAsk(GUILD_ID, memberNumber(2)).started).toBe(true);
+		expect(limits.startAsk(GUILD_ID, memberNumber(3))).toEqual({
+			started: false,
+			busy: "server",
+		});
+
+		if (first.started) first.finished();
+
+		// The member's own place is free again, and so is one of the server's.
+		const again = limits.startAsk(GUILD_ID, MEMBER_ID);
+
+		expect(again.started).toBe(true);
+
+		// Giving the first place back once more does not end the new question.
+		if (first.started) first.finished();
+
+		expect(limits.startAsk(GUILD_ID, MEMBER_ID)).toEqual({
+			started: false,
+			busy: "member",
+		});
+		expect(limits.startAsk(GUILD_ID, memberNumber(3))).toEqual({
+			started: false,
+			busy: "server",
+		});
 	});
 });

@@ -7,8 +7,10 @@ import {
 	RyzomeUnreachableError,
 } from "../connection.js";
 import { SIGN_IN_LIFETIME_MS, SIGN_INS_PER_HOUR } from "../pending-sign-ins.js";
+import { REQUESTED_SCOPES, SCOPES_WITH_ASK } from "../ryzome-oauth.js";
 import {
 	ACCESS_TOKEN_SECONDS,
+	ASK_SCOPE,
 	approvedSignIn,
 	CALLBACK_URL,
 	CLIENT_ID,
@@ -571,6 +573,125 @@ describe("refreshing", () => {
 		await fixture.connection.keepAlive(GUILD_ID);
 
 		expect(fixture.server.requestsTo("token", "refresh_token")).toHaveLength(1);
+	});
+});
+
+describe("a copy that asks for other permissions", () => {
+	it("with /ask on, asks for the three scopes on top and keeps a grant with exactly all ten", async () => {
+		const fixture = signInFixture({ scopes: SCOPES_WITH_ASK });
+
+		fixture.server.grant.scope = ASK_SCOPE;
+
+		const { link, outcome } = await fixture.signIn();
+
+		expect(new URL(link).searchParams.get("scope")).toBe(
+			`${FULL_SCOPE} conversations:read conversations:write generation:run`,
+		);
+		expect(outcome).toBe("connected");
+		expect(fixture.connection.status(GUILD_ID)).toMatchObject({
+			state: "connected",
+			scope: ASK_SCOPE,
+		});
+	});
+
+	it("with /ask on, refuses a grant without the three scopes and cancels it", async () => {
+		const fixture = signInFixture({ scopes: SCOPES_WITH_ASK });
+
+		// What Ryzome grants when the person unticks them, or the app lacks them.
+		fixture.server.grant.scope = FULL_SCOPE;
+
+		expect((await fixture.signIn()).outcome).toBe("partial");
+		expect(fixture.server.revoked).toEqual([
+			"made-up-access-token-1",
+			"made-up-refresh-token-1",
+		]);
+		expect(fixture.connection.status(GUILD_ID)).toEqual({
+			state: "not-connected",
+		});
+	});
+
+	it.each([
+		{
+			change: "turned on",
+			before: REQUESTED_SCOPES,
+			after: SCOPES_WITH_ASK,
+		},
+		{
+			change: "turned off",
+			before: SCOPES_WITH_ASK,
+			after: REQUESTED_SCOPES,
+		},
+	])(
+		"ends a sign-in approved before /ask was $change, at the hourly check, without using it",
+		async ({ before, after }) => {
+			const earlier = signInFixture({ scopes: before });
+
+			earlier.server.grant.scope = before.join(" ");
+			await earlier.signIn();
+
+			const restarted = signInFixture({
+				path: earlier.path,
+				server: earlier.server,
+				scopes: after,
+			});
+
+			await restarted.connection.keepAlive(GUILD_ID);
+
+			// Cancelled at Ryzome, and never traded for new tokens.
+			expect(earlier.server.requestsTo("token", "refresh_token")).toEqual([]);
+			expect(earlier.server.revoked).toEqual(["made-up-refresh-token-1"]);
+			expect(earlier.server.isLive("made-up-refresh-token-1")).toBe(false);
+			expect(restarted.connection.status(GUILD_ID)).toEqual({
+				state: "broken",
+			});
+			await expect(
+				restarted.connection.accessToken(GUILD_ID),
+			).rejects.toBeInstanceOf(NotConnectedError);
+			expect(restarted.logLines.map((line) => JSON.parse(line))).toContainEqual(
+				expect.objectContaining({
+					event: "grant_refresh",
+					outcome: "broken",
+					stage: "other-permissions",
+				}),
+			);
+		},
+	);
+
+	it("ends such a sign-in at its first use too, when a command comes before the hourly check", async () => {
+		const earlier = signInFixture();
+
+		await earlier.signIn();
+
+		const restarted = signInFixture({
+			path: earlier.path,
+			server: earlier.server,
+			scopes: SCOPES_WITH_ASK,
+		});
+
+		await expect(
+			restarted.connection.accessToken(GUILD_ID),
+		).rejects.toBeInstanceOf(NotConnectedError);
+		expect(earlier.server.requestsTo("token", "refresh_token")).toEqual([]);
+		expect(earlier.server.revoked).toEqual(["made-up-refresh-token-1"]);
+	});
+
+	it("leaves a sign-in with exactly its permissions alone at the hourly check", async () => {
+		const earlier = signInFixture({ scopes: SCOPES_WITH_ASK });
+
+		earlier.server.grant.scope = ASK_SCOPE;
+		await earlier.signIn();
+
+		const restarted = signInFixture({
+			path: earlier.path,
+			server: earlier.server,
+			scopes: SCOPES_WITH_ASK,
+		});
+
+		await restarted.connection.keepAlive(GUILD_ID);
+
+		expect(earlier.server.requestsTo("token", "refresh_token")).toEqual([]);
+		expect(earlier.server.revoked).toEqual([]);
+		expect(restarted.connection.status(GUILD_ID).state).toBe("connected");
 	});
 });
 
