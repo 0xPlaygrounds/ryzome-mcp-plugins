@@ -26,11 +26,13 @@ Everything else in the request is dropped when it is parsed and is never used: t
 
 | What | Why | How long |
 | --- | --- | --- |
-| The IDs of commands received | To refuse the same signed request a second time | 10 minutes |
-| The times of a member's recent uses, kept under their Discord user ID | The per-member limits | Until those uses are older than the limit's window, an hour at most, and the bot handles its next command |
-| The times of the server's recent uses | The per-server limits | 24 hours |
+| The IDs of commands received | To refuse the same signed request a second time | 10 minutes from when each arrived |
+| The times of a member's recent uses, kept under their Discord user ID | The per-member limits | Until an hour after the member's last counted `/story new`, and 10 minutes after their last counted `/save` |
+| The times of the server's recent uses | The per-server limits | Until 24 hours after the server's last counted use of the command |
 | A file on its way to Ryzome | To upload it | Until the upload ends |
 | The reply token of a command under way | To replace the "working" reply with the result | Until the command ends |
+
+A timer ends each of the first three, so they end on time even when no further command arrives.
 
 The bot keeps no names, no slugs, no links, no file names, no message text and no record of who saved what.
 
@@ -39,7 +41,7 @@ The bot keeps no names, no slugs, no links, no file names, no message text and n
 **To Ryzome,** through the API, as the one Ryzome account whose key the bot was given:
 
 - `/story new`: the slug as the new bundle's title, and the section as its description.
-- `/save` with a link: the link, and a title made from the link's own site and path. For a YouTube link, the video's ID.
+- `/save` with a link: the link, and a title made from the link's own site and path. For a YouTube link, the video's ID, and a title made of the words "YouTube video" and that ID.
 - `/save` with a file: the file's contents, its name as the title, and its type. The file is uploaded to the storage address that Ryzome's API returns, under the SHA-256 hash of its contents.
 
 The bot does not send Ryzome any Discord ID, and nothing that says which member ran a command.

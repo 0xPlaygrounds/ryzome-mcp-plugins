@@ -11,7 +11,7 @@ This is a demo. The package is private and is not published to npm. One running 
 
 Discord sends each command to the bot as a signed HTTPS request (`POST /interactions`). The bot holds no open connection to Discord and reads no messages.
 
-1. A request body over 64 KiB is refused with a 413 before anything else is looked at. Discord's requests are a few kilobytes.
+1. A request body over 64 KiB is refused with a 413 before anything else is looked at. Discord's requests are a few kilobytes. A request that does not finish is closed: after about 6 seconds when its headers are incomplete, and after about 11 seconds when its body is.
 2. The bot checks Discord's Ed25519 signature over the timestamp and the raw request body, using the application's public key. A request that fails the check, or whose timestamp is more than five minutes from the bot's clock, gets a 401 and goes no further.
 3. A command the bot has already received is refused with a 409. The bot remembers each command's ID for ten minutes, which is as long as its signature could still pass the check.
 4. A command from any server other than the configured one is refused.
@@ -38,14 +38,14 @@ Give exactly one of `link` or `file`. The command works only inside a post that 
 
 | Kind | Accepted | Refused |
 | --- | --- | --- |
-| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. The bot never opens a link, so a saved link is titled with its site and path. | Other schemes, addresses that carry a user name or password, and addresses whose host is an IP address or a single name without a dot, such as `localhost`. |
+| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. The bot never opens a link, so a saved website is titled with its site and path, and a YouTube video with "YouTube video" and its ID. | Other schemes, addresses that carry a user name or password, and addresses whose host is an IP address or a single name without a dot, such as `localhost`. |
 | File | PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PNG, JPEG, GIF and WebP, up to 20 MB. | Audio and video, text, Markdown and CSV files, every other type, files over 20 MB, and files whose first bytes don't match their type. |
 
 A file is downloaded only from Discord's own file hosts, held in memory, uploaded to Ryzome, and not written to disk. Three file saves run at a time. A fourth is told to try again in a minute.
 
 After a file is saved there are two copies, one in Discord and one in Ryzome. Deleting one does not delete the other. The bot has no delete command: the copy in Ryzome is removed in Ryzome by whoever holds the Ryzome account.
 
-A saved link is titled with its site and path, and the bundle stores the whole link. So don't save a link that carries a password or an access token, such as a password-reset link or a private share link. It would show in the bundle to everyone who can open it.
+A saved website is titled with its site and path, and the bundle stores the whole link. So don't save a link that carries a password or an access token, such as a password-reset link or a private share link. It would show in the bundle to everyone who can open it.
 
 ### Limits
 
@@ -87,7 +87,7 @@ The two secrets are typed into the host by the account owner. Keep them, and all
 ## What the bot stores and logs
 
 - **Stored:** one row per story in the SQLite file, holding the server ID, the forum post ID, the bundle ID and the time. No names, slugs, links or files are stored by the bot.
-- **Kept in memory only:** the IDs of the commands received in the last ten minutes, and the times of recent uses per member and per server for the limits. A member's count is kept under that member's Discord user ID and is dropped at the first command handled after their uses have left the window, which is an hour at most. Nothing in memory is written to the SQLite file or to the logs.
+- **Kept in memory only:** the IDs of the commands received in the last ten minutes, and the times of recent uses per member and per server for the limits. A member's count is kept under that member's Discord user ID. A timer drops it an hour after the member's last counted `/story new` and 10 minutes after their last counted `/save`, whether or not another command arrives. Nothing in memory is written to the SQLite file or to the logs.
 - **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, Discord's own error code, the name of an error's type, a duration, a byte count, the number of a retried attempt, the server, post and interaction IDs, and at startup the port and the operating-system user ID the bot runs as. Slugs, links, file names, Discord user IDs, tokens and error messages are not logged.
 - **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts. Open a new post with `/story new`.
 

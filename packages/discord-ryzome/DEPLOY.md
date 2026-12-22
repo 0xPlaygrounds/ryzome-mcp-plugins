@@ -62,8 +62,8 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 Notes:
 
 - Seal the bot token and the Ryzome key in Railway. A sealed value reaches the service and cannot be read back in the dashboard or through the API.
-- With `RAILWAY_RUN_UID=0` only the entrypoint runs as root, for the owner change. The bot runs as `node`. To check, read the `listening` line in the deploy log: its `uid` is 1000, the `node` user.
+- With `RAILWAY_RUN_UID=0` only the entrypoint runs as root, for the owner change. The bot runs as `node`. To check, read the first line of the deploy log, `starting`: its `uid` is 1000, the `node` user.
 - If the host does not let the entrypoint change the owner or the user, the deploy fails. It does not fall back to root. The ways out are to run without a volume, where the records are lost on every redeploy, or to move the records to a database.
-- `DISCORD_RYZOME_DB_PATH` names a file in a directory of its own, such as `/data/stories.sqlite`. Started as root, the entrypoint refuses a relative path, the root directory and the bot's own directory, because it changes the owner of everything in that directory.
+- `DISCORD_RYZOME_DB_PATH` names a file in `/data` or in a directory under it, such as `/data/stories.sqlite`. Started as root, the entrypoint changes the owner of everything in that directory, so it refuses every other place, however the path is spelled.
 - A service with a volume has a short gap on every redeploy, because the old instance stops before the new one starts. Slash commands used in that gap fail and can be run again.
 - Wait for CI looks at every workflow that runs on the commit. A failed publish workflow therefore also holds a bot deploy back. "Deploy Latest Commit" in Railway's command palette deploys by hand.
