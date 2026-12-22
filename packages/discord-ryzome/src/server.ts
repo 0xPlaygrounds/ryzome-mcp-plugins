@@ -8,13 +8,53 @@ import type { AddressInfo } from "node:net";
 import { OAUTH_CALLBACK_PATH } from "./config.js";
 import { parseInteraction } from "./interaction.js";
 import { describeFailure, type Logger } from "./log.js";
+import { createReplayGuard } from "./replay-guard.js";
 import type { InteractionRouter } from "./router.js";
-import type { SignatureVerifier } from "./signature.js";
+import {
+	MAX_SIGNATURE_AGE_SECONDS,
+	type SignatureVerifier,
+} from "./signature.js";
 
-/** Discord's interaction payloads are a few kilobytes. Anything larger is not one. */
-const MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * Discord's interaction payloads are a few kilobytes. Anything larger is not
+ * one. The body is read before its signature can be checked, so this is also
+ * the memory an unsigned request can hold.
+ */
+export const MAX_BODY_BYTES = 64 * 1024;
 
-const REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * Discord and the host's health check open a handful of connections. The cap
+ * bounds what requests that never finish can hold until they are closed:
+ * 500 bodies of 64 KiB are about 32 MB.
+ */
+const MAX_CONNECTIONS = 500;
+
+/** When a request that does not finish is closed, so it cannot hold a connection. */
+export interface RequestTimeouts {
+	/** For the request's headers to arrive, counted from the connection. */
+	headersMs: number;
+	/** For the whole request, body included. */
+	requestMs: number;
+	/** How often unfinished requests are checked against the two limits. */
+	checkEveryMs: number;
+}
+
+/**
+ * Discord sends a whole request at once. Node checks unfinished requests only
+ * every 30 seconds unless told otherwise, so the check runs every second here.
+ */
+const REQUEST_TIMEOUTS: RequestTimeouts = {
+	headersMs: 5_000,
+	requestMs: 10_000,
+	checkEveryMs: 1_000,
+};
+
+/**
+ * A signature is accepted while its timestamp is within the window on either
+ * side of the service's clock, so one signed request can pass for up to twice
+ * the window. Its ID is remembered that long.
+ */
+const REMEMBER_INTERACTION_MS = 2 * MAX_SIGNATURE_AGE_SECONDS * 1000;
 
 /** A whole answer to the browser: a status and a page of fixed text. */
 export interface CallbackPage {
@@ -31,6 +71,9 @@ export interface BotServerSettings {
 	logger: Logger;
 	/** Serves `GET /oauth/callback`. Without it that path does not exist. */
 	callback?: CallbackHandler;
+	/** Connections served at once. Further ones are closed as they arrive. */
+	maxConnections?: number;
+	timeouts?: RequestTimeouts;
 }
 
 export interface BotServer {
@@ -101,6 +144,13 @@ function sendStatus(response: ServerResponse, status: number): void {
 	response.writeHead(status, { "Content-Type": "text/plain" }).end();
 }
 
+/** Answers 413 and closes the connection, so the rest of the body is never read. */
+function refuseBody(request: IncomingMessage, response: ServerResponse): void {
+	response
+		.writeHead(413, { "Content-Type": "text/plain", Connection: "close" })
+		.end(() => request.destroy());
+}
+
 /**
  * The service's routes. `GET /healthz` answers without calling anything.
  * `POST /interactions` checks Discord's signature on the raw body before the
@@ -110,7 +160,9 @@ function sendStatus(response: ServerResponse, status: number): void {
  */
 export function createBotServer(settings: BotServerSettings): BotServer {
 	const { verifySignature, route, logger, callback } = settings;
+	const timeouts = settings.timeouts ?? REQUEST_TIMEOUTS;
 	const working = new Set<Promise<void>>();
+	const interactions = createReplayGuard(REMEMBER_INTERACTION_MS);
 
 	/** Counted as work under way, so a shutdown lets a sign-in finish. */
 	const answerCallback = (
@@ -150,12 +202,18 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 		request: IncomingMessage,
 		response: ServerResponse,
 	) => {
+		// A body that declares itself too large is refused before any of it is
+		// read. One that declares nothing, or lies, is cut off as it arrives.
+		if (Number(header(request, "content-length")) > MAX_BODY_BYTES) {
+			refuseBody(request, response);
+
+			return;
+		}
+
 		const rawBody = await readBody(request);
 
 		if (!rawBody) {
-			response
-				.writeHead(413, { "Content-Type": "text/plain", Connection: "close" })
-				.end(() => request.destroy());
+			refuseBody(request, response);
 
 			return;
 		}
@@ -181,6 +239,22 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 			return;
 		}
 
+		// Discord's docs describe no second delivery of an interaction. The
+		// same ID again is taken to be a captured request, sent again while its
+		// signature is still accepted.
+		if (
+			received.kind === "command" &&
+			!interactions.firstSight(received.interaction.id)
+		) {
+			logger.info("interaction_refused", {
+				outcome: "repeat",
+				interactionId: received.interaction.id,
+			});
+			sendStatus(response, 409);
+
+			return;
+		}
+
 		const outcome = route(received);
 		const { followUp } = outcome;
 
@@ -191,7 +265,10 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 			});
 	};
 
-	const server: Server = createServer((request, response) => {
+	const handleRequest = (
+		request: IncomingMessage,
+		response: ServerResponse,
+	) => {
 		const pathname = pathOf(request);
 
 		if (request.method === "GET" && pathname === "/healthz") {
@@ -221,9 +298,21 @@ export function createBotServer(settings: BotServerSettings): BotServer {
 
 			if (!response.headersSent) sendStatus(response, 500);
 		});
-	});
+	};
 
-	server.requestTimeout = REQUEST_TIMEOUT_MS;
+	// Passed as options, the one documented way to set how often the check
+	// runs. A request limit set by itself would leave the header limit at
+	// Node's 60 seconds.
+	const server: Server = createServer(
+		{
+			headersTimeout: timeouts.headersMs,
+			requestTimeout: timeouts.requestMs,
+			connectionsCheckingInterval: timeouts.checkEveryMs,
+		},
+		handleRequest,
+	);
+
+	server.maxConnections = settings.maxConnections ?? MAX_CONNECTIONS;
 
 	return {
 		listen(port) {

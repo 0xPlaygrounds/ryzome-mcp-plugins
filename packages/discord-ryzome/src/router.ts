@@ -12,6 +12,7 @@ import { DISCONNECTED_MESSAGE, handleRyzome } from "./ryzome-command.js";
 import { handleSave } from "./save.js";
 import { type BotServices, finishPrivately } from "./services.js";
 import { handleStoryNew } from "./story-new.js";
+import { type LimitedCommand, limitMessage } from "./usage-limits.js";
 
 export type InteractionRouter = (
 	received: ReceivedInteraction,
@@ -90,28 +91,6 @@ function afterSignInCheck(
 	};
 }
 
-function runCommand(
-	interaction: CommandInteraction,
-	guildId: string,
-	services: BotServices,
-): CommandOutcome {
-	const { name, options } = interaction.data;
-
-	if (name === "save") return handleSave(interaction, guildId, services);
-
-	const subcommand = options?.[0];
-
-	if (
-		name === "story" &&
-		subcommand?.type === CommandOptionType.Subcommand &&
-		subcommand.name === "new"
-	) {
-		return handleStoryNew(interaction, guildId, subcommand.options, services);
-	}
-
-	return privateMessage("I don't know that command.");
-}
-
 /**
  * Decides what a verified interaction may do. Two gates come before any
  * story command: the server must be the one this deployment serves, and the
@@ -121,6 +100,10 @@ function runCommand(
  * `/ryzome` comes after the server gate and has its own gate, since the
  * person who connects Ryzome need not be an editor. In sign-in mode the story
  * commands are refused while the server has no working sign-in.
+ *
+ * A command that passes its own checks and is about to start work is then
+ * counted against the limits for the member and for the server. A command
+ * that is refused, or answered at once, is not counted.
  */
 export function createInteractionRouter(
 	services: BotServices,
@@ -171,10 +154,53 @@ export function createInteractionRouter(
 			return privateMessage(DISCONNECTED_MESSAGE);
 		}
 
-		return afterSignInCheck(
-			runCommand(interaction, guildId, services),
-			interaction,
-			services,
+		const { name, options } = interaction.data;
+		const subcommand = options?.[0];
+		let command: LimitedCommand;
+		let outcome: CommandOutcome;
+
+		if (name === "save") {
+			command = "save";
+			outcome = handleSave(interaction, guildId, services);
+		} else if (
+			name === "story" &&
+			subcommand?.type === CommandOptionType.Subcommand &&
+			subcommand.name === "new"
+		) {
+			command = "story new";
+			outcome = handleStoryNew(
+				interaction,
+				guildId,
+				subcommand.options,
+				services,
+			);
+		} else {
+			return privateMessage("I don't know that command.");
+		}
+
+		// No work has started yet: the slower part only runs once the reply is
+		// sent, so a command turned away here has changed nothing.
+		if (!outcome.followUp) return outcome;
+
+		const verdict = services.limits.takeUse(
+			command,
+			guildId,
+			interaction.member.user.id,
 		);
+
+		// In sign-in mode the work starts only once the sign-in has given a
+		// current access token.
+		if (verdict.allowed) {
+			return afterSignInCheck(outcome, interaction, services);
+		}
+
+		services.logger.info("interaction_refused", {
+			command,
+			outcome: `${verdict.scope}-limit`,
+			interactionId: interaction.id,
+			guildId,
+		});
+
+		return privateMessage(limitMessage(command, verdict));
 	};
 }

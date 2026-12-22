@@ -25,6 +25,7 @@ import { createSignatureVerifier, refuseEverySignature } from "./signature.js";
 import { createStoryLibrary, type RyzomeGateway } from "./story-library.js";
 import { openStoryStore } from "./story-store.js";
 import { createTokenSeal } from "./token-seal.js";
+import { createUsageLimits } from "./usage-limits.js";
 
 export interface BotSettings {
 	logger: Logger;
@@ -143,6 +144,7 @@ async function serve(
 		library: createStoryLibrary(ryzome, config.ryzomeAppUrl),
 		store,
 		downloadFile: createFileDownloader(),
+		limits: createUsageLimits(),
 		logger,
 		connection,
 	});

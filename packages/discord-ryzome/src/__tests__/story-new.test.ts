@@ -65,6 +65,25 @@ describe("/story new", () => {
 		);
 	});
 
+	it("strips Unicode format characters, so a title reads the way it was typed", async () => {
+		const { services, discord, library } = testServices();
+
+		// A right-to-left override, a zero-width space and a byte-order mark.
+		await storyNew(
+			"Budget \u202Etfard\u202C",
+			"Ne\u200Bws\uFEFF",
+			services,
+		).followUp?.();
+
+		expect(library.createStoryBundle).toHaveBeenCalledWith({
+			title: "Budget tfard",
+			description: "News",
+		});
+		expect(discord.createStoryPost).toHaveBeenCalledWith(
+			expect.objectContaining({ name: "Budget tfard" }),
+		);
+	});
+
 	it("refuses an empty or overlong slug before anything is created", () => {
 		const { services, discord, library } = testServices();
 
@@ -77,6 +96,19 @@ describe("/story new", () => {
 
 		expect(discord.findForumTagId).not.toHaveBeenCalled();
 		expect(library.createStoryBundle).not.toHaveBeenCalled();
+	});
+
+	it("takes a section of 40 characters and refuses one of 41", () => {
+		const { services } = testServices();
+
+		expect(
+			storyNew("City budget", "x".repeat(40), services).followUp,
+		).toBeDefined();
+
+		const outcome = storyNew("City budget", "x".repeat(41), services);
+
+		expect(outcome.reply.type).toBe(4);
+		expect(outcome.followUp).toBeUndefined();
 	});
 
 	it("creates nothing when the bot cannot see the story forum", async () => {
@@ -95,19 +127,22 @@ describe("/story new", () => {
 		);
 	});
 
-	it("stores no record when the forum post fails, and says a bundle was left", async () => {
+	it("stores no record when Discord does not confirm the forum post, and says what may have been left", async () => {
 		const { services, discord, store } = testServices();
 		const link = vi.spyOn(store, "link");
 
+		// No answer in time: Discord may have opened the post all the same.
 		discord.createStoryPost.mockRejectedValue(
-			new DiscordApiError("createStoryPost", 403, 50013),
+			new DOMException("The operation timed out.", "TimeoutError"),
 		);
 		await storyNew("City budget", undefined, services).followUp?.();
 
 		expect(link).not.toHaveBeenCalled();
 		expect(discord.editReply).toHaveBeenCalledWith(
 			INTERACTION_TOKEN,
-			expect.stringContaining("An empty bundle was left in Ryzome"),
+			expect.stringMatching(
+				/empty bundle was left in Ryzome.*post may have been opened/,
+			),
 		);
 	});
 });

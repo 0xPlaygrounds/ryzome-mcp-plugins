@@ -34,6 +34,13 @@ describe("checkAttachment", () => {
 		});
 	});
 
+	it("strips Unicode format characters from a file name before it becomes a title", () => {
+		// A right-to-left override and a zero-width space.
+		expect(
+			checkAttachment(attachment("Budget \u202Etfard\u200B.pdf")),
+		).toMatchObject({ accepted: true, file: { fileName: "Budget tfard.pdf" } });
+	});
+
 	it.each([
 		"https://cdn.discordapp.com.example/report.pdf",
 		"https://example.com/cdn.discordapp.com/report.pdf",

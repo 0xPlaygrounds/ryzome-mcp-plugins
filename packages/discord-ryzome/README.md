@@ -13,10 +13,13 @@ This is a demo. The package is private and is not published to npm. One running 
 
 Discord sends each command to the bot as a signed HTTPS request (`POST /interactions`). The bot holds no open connection to Discord and reads no messages.
 
-1. The bot checks Discord's Ed25519 signature over the timestamp and the raw request body, using the application's public key. A request that fails the check, or whose timestamp is more than five minutes from the bot's clock, gets a 401 and goes no further.
-2. A command from any server other than the configured one is refused.
-3. A command from a member without the configured editors role is refused.
-4. The bot answers within Discord's three-second limit with a private "working" reply, does the work, and then edits that reply with the result.
+1. A request body over 64 KiB is refused with a 413 before anything else is looked at. Discord's requests are a few kilobytes. A request that does not finish is closed: after about 6 seconds when its headers are incomplete, and after about 11 seconds when its body is.
+2. The bot checks Discord's Ed25519 signature over the timestamp and the raw request body, using the application's public key. A request that fails the check, or whose timestamp is more than five minutes from the bot's clock, gets a 401 and goes no further.
+3. A command the bot has already received is refused with a 409. The bot remembers each command's ID for ten minutes, which is as long as its signature could still pass the check.
+4. A command from any server other than the configured one is refused.
+5. A command from a member without the configured editors role is refused.
+6. A command that passes its own checks is counted against the limits below. At a limit it is refused with a private message that says when to try again.
+7. The bot answers within Discord's three-second limit with a private "working" reply, does the work, and then edits that reply with the result.
 
 Every reply from the bot is visible only to the person who ran the command. The forum post that `/story new` opens is visible to everyone who can see the forum.
 
@@ -39,10 +42,27 @@ Give exactly one of `link` or `file`. The command works only inside a post that 
 
 | Kind | Accepted | Refused |
 | --- | --- | --- |
-| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. The bot never opens a link, so a saved link is titled with its site and path. | Other schemes, and addresses that carry a user name or password. |
+| Link | `http` and `https` addresses up to 2,000 characters. YouTube links are saved as videos, everything else as a website. The bot never opens a link, so a saved website is titled with its site and path, and a YouTube video with "YouTube video" and its ID. | Other schemes, addresses that carry a user name or password, and addresses whose host is an IP address or a single name without a dot, such as `localhost`. |
 | File | PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PNG, JPEG, GIF and WebP, up to 20 MB. | Audio and video, text, Markdown and CSV files, every other type, files over 20 MB, and files whose first bytes don't match their type. |
 
-A file is downloaded only from Discord's own file hosts, held in memory, uploaded to Ryzome, and not written to disk.
+A file is downloaded only from Discord's own file hosts, held in memory, uploaded to Ryzome, and not written to disk. Three file saves run at a time. A fourth is told to try again in a minute.
+
+After a file is saved there are two copies, one in Discord and one in Ryzome. Deleting one does not delete the other. The bot has no delete command: the copy in Ryzome is removed in Ryzome by whoever holds the Ryzome account.
+
+A saved website is titled with its site and path, and the bundle stores the whole link. So don't save a link that carries a password or an access token, such as a password-reset link or a private share link. It would show in the bundle to everyone who can open it.
+
+### Limits
+
+Every use spends the document and storage allowance of the one Ryzome account behind the server, so each command has a limit per member and a limit for the whole server.
+
+| Command | Per member | Per server |
+| --- | --- | --- |
+| `/story new` | 5 in an hour | 30 in 24 hours |
+| `/save` | 20 in 10 minutes | 200 in 24 hours |
+
+- A use is counted when a command passes its checks and starts work. A refused link, a refused file or a `/save` outside a story post is not counted. A file save that is told to try again is counted.
+- The windows are rolling: "24 hours" is the last 24 hours, not a calendar day.
+- The counts are kept in memory. A restart clears them.
 
 ### `/ryzome connect`, `disconnect` and `status`
 
@@ -99,7 +119,8 @@ The secrets are typed into the host by the account owner. Keep them, and all ser
 - **Stored:** one row per story in the SQLite file, holding the server ID, the forum post ID, the bundle ID and the time. No names, slugs, links or files are stored by the bot.
 - **Stored with sign-in:** one row for the server's sign-in, holding the server ID, Ryzome's refresh token sealed with AES-256-GCM under `DISCORD_RYZOME_TOKEN_KEY`, the permissions granted, the Discord ID of the member who ran `/ryzome connect`, and the times it was made and last refreshed. A sealed token opens only under that key and only for the server it was sealed for. Access tokens, sign-in links and their one-time values are kept in memory only. The bot never reads or stores the Ryzome account's name or email.
 - **Stored after a removal:** the server ID and the time the bot was first found to be gone from the server, until the server is seen again or its records are deleted.
-- **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, a duration, a byte count, and the server and post IDs. Slugs, links, file names, user IDs, tokens and error messages are not logged.
+- **Kept in memory only:** the IDs of the commands received in the last ten minutes, and the times of recent uses per member and per server for the limits. A member's count is kept under that member's Discord user ID. A timer drops it an hour after the member's last counted `/story new` and 10 minutes after their last counted `/save`, whether or not another command arrives. Nothing in memory is written to the SQLite file or to the logs.
+- **Logged:** one JSON line per event with the command name, the outcome, the failing step, an HTTP status, Discord's own error code, the name of an error's type, a duration, a byte count, the number of a retried attempt, the server, post and interaction IDs, and at startup the port and the operating-system user ID the bot runs as. Slugs, links, file names, Discord user IDs, tokens and error messages are not logged.
 - **Logged with sign-in:** the outcome of each sign-in, refresh, disconnect and removal check, with the server ID. Tokens, one-time codes, sign-in links and the member's ID are not logged. A request to the callback address that names no sign-in link the bot knows is not logged at all.
 - **If the SQLite file is lost:** the forum posts and the bundles remain, but `/save` no longer works in the older posts, and with sign-in the server has to run `/ryzome connect` again. Open a new post with `/story new`.
 
@@ -145,9 +166,11 @@ pnpm --filter @ryzome-ai/discord-ryzome start
 
 `GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits.
 
+The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself, see [DEPLOY.md](./DEPLOY.md).
+
 Run one copy only. The records are in a SQLite file, which cannot be shared between copies. With sign-in a second copy would also spend the first one's refresh token and end the sign-in.
 
-See [DEPLOY.md](./DEPLOY.md) for the container image and the hosting settings.
+See [DEPLOY.md](./DEPLOY.md) for the container image and the hosting settings, and [PRIVACY-NOTES.md](./PRIVACY-NOTES.md) for a full list of what the bot reads, keeps, sends and logs.
 
 ## Development
 

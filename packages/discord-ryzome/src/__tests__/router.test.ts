@@ -4,7 +4,9 @@ import { createInteractionRouter } from "../router.js";
 import {
 	BUNDLE_ID,
 	GUILD_ID,
+	MEMBER_ID,
 	OTHER_GUILD_ID,
+	OTHER_MEMBER_ID,
 	OTHER_ROLE_ID,
 	receivedCommand,
 	STORY_THREAD_ID,
@@ -89,5 +91,78 @@ describe("createInteractionRouter", () => {
 
 		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
 		expect(outcome.followUp).toBeDefined();
+	});
+
+	it("turns a member away privately at the limit, and starts no work", () => {
+		const { services, library, store, logLines } = testServices();
+		const route = createInteractionRouter(services);
+
+		store.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+		const save = (memberId: string) =>
+			route(
+				receivedCommand(saveLinkCommand("https://example.com/report"), {
+					memberId,
+				}),
+			);
+
+		for (let use = 0; use < 20; use += 1) {
+			expect(save(MEMBER_ID).followUp).toBeDefined();
+		}
+
+		const refused = save(MEMBER_ID);
+
+		expect(refused.reply).toMatchObject({
+			type: 4,
+			data: { flags: EPHEMERAL },
+		});
+		expect(refused.followUp).toBeUndefined();
+		expect(library.addLink).not.toHaveBeenCalled();
+
+		// The limit is the member's own: someone else in the server still saves.
+		expect(save(OTHER_MEMBER_ID).followUp).toBeDefined();
+
+		// The member's ID is a key in memory only. It reaches no log line.
+		expect(logLines.join("\n")).toContain("member-limit");
+		expect(logLines.join("\n")).not.toContain(MEMBER_ID);
+	});
+
+	it("counts only a command that starts work", () => {
+		const { services, store } = testServices();
+		const route = createInteractionRouter(services);
+
+		store.link({
+			guildId: GUILD_ID,
+			threadId: STORY_THREAD_ID,
+			bundleId: BUNDLE_ID,
+		});
+
+		// Refused on its own checks 25 times: more than the member's 20 saves.
+		for (let attempt = 0; attempt < 25; attempt += 1) {
+			const outcome = route(receivedCommand(saveLinkCommand("not a link")));
+
+			expect(outcome.followUp).toBeUndefined();
+		}
+
+		expect(
+			route(receivedCommand(saveLinkCommand("https://example.com/report")))
+				.followUp,
+		).toBeDefined();
+	});
+
+	it("holds /story new to its own limit of five an hour for one member", () => {
+		const { services } = testServices();
+		const route = createInteractionRouter(services);
+		const open = () => route(receivedCommand(storyNewCommand("city budget")));
+
+		for (let use = 0; use < 5; use += 1) {
+			expect(open().followUp).toBeDefined();
+		}
+
+		expect(open().followUp).toBeUndefined();
 	});
 });

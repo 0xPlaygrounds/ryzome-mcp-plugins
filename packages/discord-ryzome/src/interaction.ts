@@ -49,7 +49,9 @@ const memberSchema = z.object({
 		.string()
 		.regex(/^\d{1,30}$/)
 		.optional(),
-	user: z.object({ id: snowflake }).optional(),
+	// Read to count the member's uses against the limits, which stay in
+	// memory, and by `/ryzome connect`. It is never logged.
+	user: z.object({ id: snowflake }),
 });
 
 const optionSchema = z.discriminatedUnion("type", [
@@ -61,7 +63,8 @@ const optionSchema = z.discriminatedUnion("type", [
 /**
  * The parts of a command interaction the bot reads. Everything else Discord
  * sends (the member's name, avatar, locale and so on) is dropped here. The
- * member's ID is read only by `/ryzome connect`, which records who connected.
+ * member's ID is read for the usage limits and by `/ryzome connect`, which
+ * records who connected.
  */
 const commandInteractionSchema = z.object({
 	id: snowflake,

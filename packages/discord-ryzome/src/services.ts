@@ -5,6 +5,7 @@ import { describeFailure, type Logger } from "./log.js";
 import type { FileDownloader } from "./save-file.js";
 import type { StoryLibrary } from "./story-library.js";
 import type { StoryStore } from "./story-store.js";
+import type { UsageLimits } from "./usage-limits.js";
 
 /** Everything a command needs, passed in so tests can stand in for the outside world. */
 export interface BotServices {
@@ -15,6 +16,7 @@ export interface BotServices {
 	library: StoryLibrary;
 	store: StoryStore;
 	downloadFile: FileDownloader;
+	limits: UsageLimits;
 	logger: Logger;
 	/** The server's sign-in to Ryzome. Absent when the bot uses an API key. */
 	connection?: RyzomeConnection;

@@ -13,6 +13,7 @@ import type { FileDownloader } from "../save-file.js";
 import type { BotServices } from "../services.js";
 import type { StoryLibrary } from "../story-library.js";
 import { openStoryStore } from "../story-store.js";
+import { createUsageLimits } from "../usage-limits.js";
 
 // Every ID below is made up. None belongs to a real server, role, post or person.
 export const GUILD_ID = "200000000000000001";
@@ -35,6 +36,8 @@ export const ATTACHMENT_ID = "200000000000000009";
 
 export const MEMBER_ID = "200000000000000011";
 
+export const OTHER_MEMBER_ID = "200000000000000013";
+
 export const BUNDLE_ID = "a".repeat(24);
 
 export const BUNDLE_URL = `https://ryzome.example/workspace?document=${BUNDLE_ID}`;
@@ -45,7 +48,10 @@ export function temporaryStorePath(): string {
 	return join(mkdtempSync(join(tmpdir(), "discord-ryzome-")), "stories.sqlite");
 }
 
-/** Stand-ins for Discord and Ryzome, a real store and a real logger that writes to `logLines`. */
+/**
+ * Stand-ins for Discord and Ryzome, a real store, real limits, and a real
+ * logger that writes to `logLines`.
+ */
 export function testServices() {
 	const logLines: string[] = [];
 
@@ -83,6 +89,7 @@ export function testServices() {
 		library,
 		store,
 		downloadFile,
+		limits: createUsageLimits(),
 		logger: createLogger((line) => logLines.push(line)),
 	};
 
@@ -101,6 +108,8 @@ export interface PayloadOverrides {
 	roles?: string[];
 	/** The member's permission bits, as Discord sends them. None when left out. */
 	permissions?: string;
+	memberId?: string;
+	interactionId?: string;
 }
 
 /** Discord's permission bits for Manage Server and Administrator, as it sends them. */
@@ -123,7 +132,7 @@ export function receivedCommand(
 		overrides.guildId === undefined ? GUILD_ID : overrides.guildId;
 
 	const payload = {
-		id: INTERACTION_ID,
+		id: overrides.interactionId ?? INTERACTION_ID,
 		application_id: "200000000000000010",
 		type: 2,
 		token: INTERACTION_TOKEN,
@@ -133,7 +142,10 @@ export function receivedCommand(
 		member: {
 			roles: overrides.roles ?? [EDITORS_ROLE_ID],
 			permissions: overrides.permissions ?? "0",
-			user: { id: MEMBER_ID, username: "made-up-editor" },
+			user: {
+				id: overrides.memberId ?? MEMBER_ID,
+				username: "made-up-editor",
+			},
 		},
 		data: { id: "200000000000000012", type: 1, ...data },
 	};

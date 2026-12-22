@@ -4,6 +4,7 @@ import { handleSave } from "../save.js";
 import { FileRefusedError } from "../save-file.js";
 import {
 	BUNDLE_ID,
+	BUNDLE_URL,
 	type CommandPayload,
 	commandInteraction,
 	DISCORD_FILE_URL,
@@ -89,6 +90,23 @@ describe("/save", () => {
 		);
 	});
 
+	it.each([
+		["https://example.com/report", "the link's site and path"],
+		["https://youtu.be/abcdefghijk", '"YouTube video" and the video\'s ID'],
+	])(
+		"tells the person how the saved link %s is titled in the bundle",
+		async (link, titledWith) => {
+			const { services, discord } = storyServices();
+
+			await save(saveLinkCommand(link), services).followUp?.();
+
+			expect(discord.editReply).toHaveBeenCalledWith(
+				INTERACTION_TOKEN,
+				expect.stringContaining(`Its title there is ${titledWith}.`),
+			);
+		},
+	);
+
 	it("refuses text that is not a web link without calling Ryzome", () => {
 		const { services, library } = storyServices();
 		const outcome = save(saveLinkCommand("javascript:alert(1)"), services);
@@ -157,6 +175,61 @@ describe("/save", () => {
 		expect(outcome.followUp).toBeUndefined();
 		expect(downloadFile).not.toHaveBeenCalled();
 		expect(library.addFile).not.toHaveBeenCalled();
+	});
+
+	it("sends a recording to Ryzome's own upload, and not to the unsupported-type answer", () => {
+		const { services } = storyServices();
+
+		// By extension alone, with no type declared: without the recording rule
+		// this file would only be refused as an unsupported type.
+		const outcome = save(
+			saveFileCommand({ filename: "Interview.MP4" }),
+			services,
+		);
+
+		expect(outcome.reply).toMatchObject({
+			type: 4,
+			data: { content: expect.stringContaining(BUNDLE_URL) },
+		});
+	});
+
+	it("runs three file saves at a time and tells a fourth to try again", async () => {
+		const { services, library, downloadFile, discord } = storyServices();
+		const downloads: Array<(bytes: Uint8Array) => void> = [];
+
+		downloadFile.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					downloads.push(resolve);
+				}),
+		);
+
+		const start = () =>
+			save(saveFileCommand({ filename: "report.pdf" }), services).followUp?.();
+
+		const running = [start(), start(), start()];
+
+		await start();
+
+		expect(downloadFile).toHaveBeenCalledTimes(3);
+		expect(discord.editReply).toHaveBeenLastCalledWith(
+			INTERACTION_TOKEN,
+			expect.stringContaining("Try again"),
+		);
+
+		// A finished save gives its place back, whether it worked or not.
+		library.addFile.mockRejectedValueOnce(new Error("made-up failure"));
+
+		for (const finish of downloads) finish(PDF_BYTES);
+
+		await Promise.all(running);
+
+		const next = start();
+
+		expect(downloadFile).toHaveBeenCalledTimes(4);
+		downloads.at(-1)?.(PDF_BYTES);
+		await next;
+		expect(library.addFile).toHaveBeenCalledTimes(4);
 	});
 
 	it("refuses a file whose bytes are not what its type says", async () => {
@@ -230,5 +303,37 @@ describe("/save", () => {
 
 		expect(written).not.toContain("made-up-error-body");
 		expect(written).not.toContain("X-Amz-Signature");
+	});
+
+	it("keeps a saved link and its title out of the logs and the reply when Ryzome fails", async () => {
+		const { services, library, discord, logLines } = storyServices();
+		const link = "https://source.example/leaked-memo?token=made-up-token";
+
+		// Ryzome's error echoes the request back, link and title included.
+		library.addLink.mockRejectedValue(
+			new RyzomeApiError({
+				stage: "createDocument",
+				method: "POST",
+				path: "/document",
+				status: 422,
+				body: JSON.stringify({
+					title: "source.example/leaked-memo",
+					url: link,
+				}),
+				retryable: false,
+			}),
+		);
+		await save(saveLinkCommand(link), services).followUp?.();
+
+		const written = [...logLines, ...discord.editReply.mock.calls.flat()].join(
+			"\n",
+		);
+
+		expect(written).toContain("ryzome:createDocument");
+		expect(written).toContain("422");
+
+		for (const secret of ["source.example", "leaked-memo", "made-up-token"]) {
+			expect(written).not.toContain(secret);
+		}
 	});
 });

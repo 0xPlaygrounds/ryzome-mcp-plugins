@@ -100,6 +100,38 @@ describe("createDiscordApi", () => {
 		});
 	});
 
+	it("keeps the interaction token to one segment of the address, whatever it holds", async () => {
+		const { api, sent } = discordWith(Response.json({}));
+
+		await api.editReply("made-up/../token?x=1#y", "Saved");
+
+		expect(sent(0).url).toBe(
+			"https://discord.com/api/v10/webhooks/400000000000000001/made-up%2F..%2Ftoken%3Fx%3D1%23y/messages/@original",
+		);
+	});
+
+	it("gives up on a call that Discord does not answer in time", async () => {
+		// Answers only by failing once the caller gives up, as fetch does.
+		const send = vi.fn<typeof fetch>(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					);
+				}),
+		);
+
+		const api = createDiscordApi({
+			...settings,
+			fetch: send,
+			requestTimeoutMs: 20,
+		});
+
+		expect(
+			await failureOf(api.editReply("made-up-interaction-token", "Saved")),
+		).toMatchObject({ operation: "editReply", status: 0 });
+	});
+
 	it("registers the two commands for the one server, retrying a server error", async () => {
 		const { api, send, sent } = discordWith(
 			new Response("unavailable", { status: 503 }),

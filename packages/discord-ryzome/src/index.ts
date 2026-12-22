@@ -2,6 +2,7 @@
 import { startBot } from "./bot.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger, describeFailure } from "./log.js";
+import { RootUserError, refuseRootUser } from "./process-user.js";
 
 /** How long a shutdown waits for saves that are already under way. */
 const SHUTDOWN_WAIT_MS = 25_000;
@@ -12,6 +13,14 @@ const logger = createLogger();
 let step = "config";
 
 async function main(): Promise<void> {
+	// Before anything else: as root the service reads no secret and opens no file.
+	const uid = process.getuid?.();
+
+	refuseRootUser(uid);
+	// The first line of every start. The user ID shows on the host that the
+	// service did not start as root, also when a later step fails.
+	logger.info("starting", { uid });
+
 	const bot = await startBot(loadConfig(process.env), {
 		logger,
 		onStep: (name) => {
@@ -29,8 +38,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((cause: unknown) => {
-	if (cause instanceof ConfigError) {
-		// The message names the variables and holds none of their values.
+	if (cause instanceof ConfigError || cause instanceof RootUserError) {
+		// A config message names the variables and holds none of their values.
 		process.stderr.write(`${cause.message}\n`);
 	} else {
 		const failure = describeFailure(cause);

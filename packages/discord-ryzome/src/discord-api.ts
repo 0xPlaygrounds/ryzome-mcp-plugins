@@ -21,6 +21,12 @@ const GUILD_PAGE_SIZE = 200;
 /** A private bot is in a handful of servers. A list this long is not believed. */
 const MAX_GUILD_PAGES = 25;
 
+/**
+ * Discord answers in well under a second. Without a limit, a stalled call
+ * would leave the person looking at "thinking" until the interaction expired.
+ */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 export type DiscordOperation =
 	| "registerCommands"
 	| "getStoryForum"
@@ -87,6 +93,8 @@ export interface DiscordApiSettings {
 	commands?: GuildCommands;
 	fetch?: typeof fetch;
 	sleep?: (milliseconds: number) => Promise<void>;
+	/** How long one call may take, response body included. */
+	requestTimeoutMs?: number;
 }
 
 const errorBodySchema = z.object({ code: z.number().int() });
@@ -127,6 +135,7 @@ function isWorthRetrying(status: number): boolean {
 export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 	const send = settings.fetch ?? fetch;
 	const sleep = settings.sleep ?? sleepFor;
+	const requestTimeoutMs = settings.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
 
 	const request = async (call: DiscordRequest): Promise<Response> => {
 		const headers = new Headers({ "User-Agent": USER_AGENT });
@@ -143,6 +152,7 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 			method: call.method,
 			headers,
 			body: call.body,
+			signal: AbortSignal.timeout(requestTimeoutMs),
 		}).catch(() => {
 			throw new DiscordApiError(call.operation, 0);
 		});
@@ -173,7 +183,9 @@ export function createDiscordApi(settings: DiscordApiSettings): DiscordApi {
 		request({
 			operation: "editReply",
 			method: "PATCH",
-			path: `/webhooks/${settings.applicationId}/${interactionToken}/messages/@original`,
+			// The token comes from the signed payload. It is encoded anyway, so it
+			// can only ever be one segment of the path.
+			path: `/webhooks/${settings.applicationId}/${encodeURIComponent(interactionToken)}/messages/@original`,
 			body: JSON.stringify({ content, allowed_mentions: NO_MENTIONS }),
 			withBotToken: false,
 		});

@@ -94,6 +94,18 @@ describe("loadConfig", () => {
 				RYZOME_API_URL: "http://api.staging.example",
 			}).variables,
 		).toEqual(["RYZOME_API_URL"]);
+		expect(
+			servingConfig({
+				...validEnvironment,
+				RYZOME_APP_URL: "https://app.staging.example",
+			}).ryzomeAppUrl,
+		).toBe("https://app.staging.example");
+		expect(
+			configErrorFor({
+				...validEnvironment,
+				RYZOME_APP_URL: "http://app.staging.example",
+			}).variables,
+		).toEqual(["RYZOME_APP_URL"]);
 	});
 
 	it("starts in setup mode, naming what is missing, while any variable is unset", () => {

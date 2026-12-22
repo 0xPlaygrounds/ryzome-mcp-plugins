@@ -103,7 +103,7 @@ export function handleRyzome(
 		return privateMessage("I don't know that command.");
 	}
 
-	const memberId = member?.user?.id;
+	const memberId = member?.user.id;
 
 	if (!isManager || memberId === undefined) {
 		services.logger.info("interaction_refused", {

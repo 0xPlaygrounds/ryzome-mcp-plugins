@@ -19,6 +19,8 @@ export interface LogFields {
 	durationMs?: number;
 	attempt?: number;
 	port?: number;
+	/** The operating-system user the service runs as. Not a person's ID. */
+	uid?: number;
 	interactionId?: string;
 	guildId?: string;
 	threadId?: string;
