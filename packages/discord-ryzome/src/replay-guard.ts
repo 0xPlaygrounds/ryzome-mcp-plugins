@@ -4,36 +4,34 @@ export interface ReplayGuard {
 	 * not been forgotten yet.
 	 */
 	firstSight(id: string): boolean;
+	/** How many IDs are remembered right now. */
+	readonly size: number;
 }
 
 /**
  * Remembers each ID for a fixed time, in memory. It closes the gap the
  * signature's time window leaves open: inside that window a captured request
  * still carries a valid signature, so it is told apart by its ID.
+ *
+ * Each ID is dropped by a timer of its own, so it is gone when its time is up
+ * even if no later request arrives.
  */
-export function createReplayGuard(
-	rememberMs: number,
-	now: () => number = Date.now,
-): ReplayGuard {
-	// Every ID is kept equally long, so insertion order is also the order in
-	// which they are forgotten.
-	const forgetAt = new Map<string, number>();
+export function createReplayGuard(rememberMs: number): ReplayGuard {
+	const seen = new Set<string>();
 
 	return {
 		firstSight(id) {
-			const time = now();
+			if (seen.has(id)) return false;
 
-			for (const [seen, expiry] of forgetAt) {
-				if (expiry > time) break;
-
-				forgetAt.delete(seen);
-			}
-
-			if (forgetAt.has(id)) return false;
-
-			forgetAt.set(id, time + rememberMs);
+			seen.add(id);
+			// Unref'd: a shutdown never waits for an ID to be forgotten.
+			setTimeout(() => seen.delete(id), rememberMs).unref();
 
 			return true;
+		},
+
+		get size() {
+			return seen.size;
 		},
 	};
 }

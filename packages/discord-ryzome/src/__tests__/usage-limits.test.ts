@@ -1,16 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUsageLimits, type UseVerdict } from "../usage-limits.js";
-import { GUILD_ID, MEMBER_ID, OTHER_GUILD_ID } from "./support.js";
+import {
+	GUILD_ID,
+	MEMBER_ID,
+	OTHER_GUILD_ID,
+	OTHER_MEMBER_ID,
+} from "./support.js";
 
 const MINUTE = 60_000;
 
 const HOUR = 60 * MINUTE;
 
-function limitsOnClock() {
-	const clock = { time: 1_800_000_000_000 };
+beforeEach(() => {
+	vi.useFakeTimers();
+});
 
-	return { clock, limits: createUsageLimits(() => clock.time) };
-}
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 /** A different made-up member for every index, so only the server's count fills up. */
 function memberNumber(index: number): string {
@@ -30,11 +37,11 @@ describe("createUsageLimits", () => {
 	] as const)(
 		"lets one member use /%s %i times in its window, and again once the oldest use has left it",
 		(command, uses, windowMs) => {
-			const { clock, limits } = limitsOnClock();
+			const limits = createUsageLimits();
 
 			for (let use = 0; use < uses; use += 1) {
 				expect(limits.takeUse(command, GUILD_ID, MEMBER_ID).allowed).toBe(true);
-				clock.time += 1000;
+				vi.advanceTimersByTime(1000);
 			}
 
 			const refusal = refusalOf(limits.takeUse(command, GUILD_ID, MEMBER_ID));
@@ -50,10 +57,10 @@ describe("createUsageLimits", () => {
 				true,
 			);
 
-			clock.time += refusal.retryAfterMs - 1;
+			vi.advanceTimersByTime(refusal.retryAfterMs - 1);
 			expect(limits.takeUse(command, GUILD_ID, MEMBER_ID).allowed).toBe(false);
 
-			clock.time += 1;
+			vi.advanceTimersByTime(1);
 			expect(limits.takeUse(command, GUILD_ID, MEMBER_ID).allowed).toBe(true);
 		},
 	);
@@ -64,13 +71,13 @@ describe("createUsageLimits", () => {
 	] as const)(
 		"lets one server use /%s %i times in 24 hours, whoever asks",
 		(command, uses) => {
-			const { clock, limits } = limitsOnClock();
+			const limits = createUsageLimits();
 
 			for (let use = 0; use < uses; use += 1) {
 				expect(
 					limits.takeUse(command, GUILD_ID, memberNumber(use)).allowed,
 				).toBe(true);
-				clock.time += MINUTE;
+				vi.advanceTimersByTime(MINUTE);
 			}
 
 			const refusal = refusalOf(
@@ -83,7 +90,7 @@ describe("createUsageLimits", () => {
 				limits.takeUse(command, OTHER_GUILD_ID, memberNumber(uses)).allowed,
 			).toBe(true);
 
-			clock.time += refusal.retryAfterMs;
+			vi.advanceTimersByTime(refusal.retryAfterMs);
 			expect(
 				limits.takeUse(command, GUILD_ID, memberNumber(uses)).allowed,
 			).toBe(true);
@@ -91,7 +98,7 @@ describe("createUsageLimits", () => {
 	);
 
 	it("counts each command apart, and does not count a refused use", () => {
-		const { limits } = limitsOnClock();
+		const limits = createUsageLimits();
 
 		// A member at the limit for /save has used none of their /story new.
 		for (let use = 0; use < 20; use += 1) {
@@ -117,8 +124,49 @@ describe("createUsageLimits", () => {
 		);
 	});
 
+	it("drops a member's count an hour after their last use at most, with no later command to prompt it", () => {
+		const limits = createUsageLimits();
+
+		limits.takeUse("story new", GUILD_ID, MEMBER_ID);
+		vi.advanceTimersByTime(30 * MINUTE);
+		limits.takeUse("story new", GUILD_ID, OTHER_MEMBER_ID);
+
+		// Two members' counts and the server's.
+		expect(limits.size).toBe(3);
+
+		vi.advanceTimersByTime(30 * MINUTE - 1);
+		expect(limits.size).toBe(3);
+
+		// An hour after the first member's use: their ID is no longer held.
+		vi.advanceTimersByTime(1);
+		expect(limits.size).toBe(2);
+
+		vi.advanceTimersByTime(30 * MINUTE);
+		expect(limits.size).toBe(1);
+
+		// The server's count, which holds no member's ID, ends a day after its
+		// last use.
+		vi.advanceTimersByTime(23 * HOUR);
+		expect(limits.size).toBe(0);
+	});
+
+	it("keeps a count while the member is still using the command, and ten minutes past their last /save", () => {
+		const limits = createUsageLimits();
+
+		limits.takeUse("save", GUILD_ID, MEMBER_ID);
+		vi.advanceTimersByTime(9 * MINUTE);
+		limits.takeUse("save", GUILD_ID, MEMBER_ID);
+
+		// Ten minutes after the first use the count is still needed for the second.
+		vi.advanceTimersByTime(MINUTE);
+		expect(limits.size).toBe(2);
+
+		vi.advanceTimersByTime(9 * MINUTE);
+		expect(limits.size).toBe(1);
+	});
+
 	it("gives out three places for file saves, and a fourth only when one is given back", () => {
-		const { limits } = limitsOnClock();
+		const limits = createUsageLimits();
 		const first = limits.startFileSave();
 
 		expect(first).toBeDefined();

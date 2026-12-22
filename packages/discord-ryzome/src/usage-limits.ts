@@ -56,34 +56,44 @@ export interface UsageLimits {
 	 * the place back, or nothing when every place is taken.
 	 */
 	startFileSave(): (() => void) | undefined;
+	/**
+	 * How many counts are in memory right now: one for each member and command
+	 * with a use inside its window, and one for each server and command.
+	 */
+	readonly size: number;
 }
 
 /**
  * Keeps the counts in memory only. A restart clears them, and nothing here is
  * written to the store or the logs. The member's Discord ID is the key of that
- * member's count, and the count is dropped at the first command handled after
- * the member's uses have left the window.
+ * member's count. A timer drops each count once its newest use has left the
+ * window, so the ID is gone on time even if no later command arrives.
  */
-export function createUsageLimits(now: () => number = Date.now): UsageLimits {
+export function createUsageLimits(): UsageLimits {
 	/** The times of the counted uses, oldest first, by member or by server. */
-	const counts = new Map<string, { limit: UsageLimit; times: number[] }>();
+	const counts = new Map<string, { times: number[]; forget: NodeJS.Timeout }>();
 	let fileSaves = 0;
 
-	const forgetOldUses = (time: number) => {
-		for (const [key, { limit, times }] of counts) {
-			const kept = times.filter((at) => at > time - limit.windowMs);
+	const usesInWindow = (key: string, limit: UsageLimit, time: number) =>
+		(counts.get(key)?.times ?? []).filter((at) => at > time - limit.windowMs);
 
-			if (kept.length === 0) counts.delete(key);
-			else counts.set(key, { limit, times: kept });
-		}
+	/** Adds a use made now, and moves the count's end to one window from now. */
+	const countUse = (key: string, limit: UsageLimit, time: number) => {
+		clearTimeout(counts.get(key)?.forget);
+
+		const forget = setTimeout(() => counts.delete(key), limit.windowMs);
+
+		// Unref'd: a shutdown never waits for a count to be dropped.
+		forget.unref();
+		counts.set(key, {
+			times: [...usesInWindow(key, limit, time), time],
+			forget,
+		});
 	};
 
 	return {
 		takeUse(command, guildId, memberId) {
-			const time = now();
-
-			forgetOldUses(time);
-
+			const time = Date.now();
 			const limits = USAGE_LIMITS[command];
 
 			const counted = [
@@ -96,7 +106,7 @@ export function createUsageLimits(now: () => number = Date.now): UsageLimits {
 			] as const;
 
 			for (const { scope, key, limit } of counted) {
-				const times = counts.get(key)?.times ?? [];
+				const times = usesInWindow(key, limit, time);
 				const [oldest] = times;
 
 				if (oldest !== undefined && times.length >= limit.uses) {
@@ -109,11 +119,7 @@ export function createUsageLimits(now: () => number = Date.now): UsageLimits {
 				}
 			}
 
-			for (const { key, limit } of counted) {
-				const times = counts.get(key)?.times ?? [];
-
-				counts.set(key, { limit, times: [...times, time] });
-			}
+			for (const { key, limit } of counted) countUse(key, limit, time);
 
 			return { allowed: true };
 		},
@@ -131,6 +137,10 @@ export function createUsageLimits(now: () => number = Date.now): UsageLimits {
 				finished = true;
 				fileSaves -= 1;
 			};
+		},
+
+		get size() {
+			return counts.size;
 		},
 	};
 }

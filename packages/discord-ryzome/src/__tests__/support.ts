@@ -49,10 +49,10 @@ export function temporaryStorePath(): string {
 }
 
 /**
- * Stand-ins for Discord and Ryzome, a real store, real limits on the given
- * clock, and a real logger that writes to `logLines`.
+ * Stand-ins for Discord and Ryzome, a real store, real limits, and a real
+ * logger that writes to `logLines`.
  */
-export function testServices(now: () => number = Date.now) {
+export function testServices() {
 	const logLines: string[] = [];
 
 	const discord = {
@@ -85,7 +85,7 @@ export function testServices(now: () => number = Date.now) {
 		library,
 		store,
 		downloadFile,
-		limits: createUsageLimits(now),
+		limits: createUsageLimits(),
 		logger: createLogger((line) => logLines.push(line)),
 	};
 
