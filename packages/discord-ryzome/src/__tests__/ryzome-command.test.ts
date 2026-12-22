@@ -231,6 +231,27 @@ describe("story commands in sign-in mode", () => {
 		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});
 
+	it("are not counted while Ryzome's sign-in service cannot be reached, so retries don't use up the member's limit", async () => {
+		const { route, fixture, library } = signInServices();
+		const run = () => route(receivedCommand(storyNewCommand("city budget")));
+
+		await fixture.signIn();
+		fixture.clock.now += ACCESS_TOKEN_SECONDS * 1000;
+		fixture.server.outage.on = true;
+
+		// As many tries as the member may open stories in an hour.
+		for (let use = 1; use <= USAGE_LIMITS["story new"].member.uses; use += 1) {
+			await run().followUp?.();
+		}
+
+		expect(library.createStoryBundle).not.toHaveBeenCalled();
+
+		fixture.server.outage.on = false;
+		await run().followUp?.();
+
+		expect(library.createStoryBundle).toHaveBeenCalledOnce();
+	});
+
 	it("run once the server is connected", async () => {
 		const { route, fixture, library } = signInServices();
 

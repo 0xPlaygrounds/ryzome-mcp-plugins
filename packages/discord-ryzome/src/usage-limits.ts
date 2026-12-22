@@ -32,7 +32,11 @@ export type LimitedCommand = keyof typeof USAGE_LIMITS;
 export const MAX_FILE_SAVES_AT_ONCE = 3;
 
 export type UseVerdict =
-	| { allowed: true }
+	| {
+			allowed: true;
+			/** Takes this use off both counts again, for a command that could not start its work after all. */
+			giveBack(): void;
+	  }
 	| {
 			allowed: false;
 			scope: "member" | "server";
@@ -45,6 +49,7 @@ export interface UsageLimits {
 	/**
 	 * Counts one use of a command for the member and for the server, unless
 	 * either is at its limit. A refused use is not counted against the other.
+	 * A counted use can be given back.
 	 */
 	takeUse(
 		command: LimitedCommand,
@@ -77,18 +82,26 @@ export function createUsageLimits(): UsageLimits {
 	const usesInWindow = (key: string, limit: UsageLimit, time: number) =>
 		(counts.get(key)?.times ?? []).filter((at) => at > time - limit.windowMs);
 
-	/** Adds a use made now, and moves the count's end to one window from now. */
-	const countUse = (key: string, limit: UsageLimit, time: number) => {
+	/** Keeps a count's uses, and ends the count one window after the newest of them. */
+	const keep = (key: string, limit: UsageLimit, times: number[]) => {
 		clearTimeout(counts.get(key)?.forget);
 
-		const forget = setTimeout(() => counts.delete(key), limit.windowMs);
+		const newest = times.at(-1);
+
+		if (newest === undefined) {
+			counts.delete(key);
+
+			return;
+		}
+
+		const forget = setTimeout(
+			() => counts.delete(key),
+			newest + limit.windowMs - Date.now(),
+		);
 
 		// Unref'd: a shutdown never waits for a count to be dropped.
 		forget.unref();
-		counts.set(key, {
-			times: [...usesInWindow(key, limit, time), time],
-			forget,
-		});
+		counts.set(key, { times, forget });
 	};
 
 	return {
@@ -119,9 +132,30 @@ export function createUsageLimits(): UsageLimits {
 				}
 			}
 
-			for (const { key, limit } of counted) countUse(key, limit, time);
+			for (const { key, limit } of counted) {
+				keep(key, limit, [...usesInWindow(key, limit, time), time]);
+			}
 
-			return { allowed: true };
+			let givenBack = false;
+
+			return {
+				allowed: true,
+				giveBack() {
+					if (givenBack) return;
+
+					givenBack = true;
+
+					for (const { key, limit } of counted) {
+						const times = [...(counts.get(key)?.times ?? [])];
+						const index = times.lastIndexOf(time);
+
+						if (index === -1) continue;
+
+						times.splice(index, 1);
+						keep(key, limit, times);
+					}
+				},
+			};
 		},
 
 		startFileSave() {

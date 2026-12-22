@@ -32,12 +32,14 @@ export function createSetupRouter(): InteractionRouter {
 /**
  * In sign-in mode, makes sure the server's sign-in gives a current access
  * token before a command's work starts. A sign-in that has just ended is
- * then reported as that, before anything is created anywhere.
+ * then reported as that, before anything is created anywhere, and the use
+ * that was counted for the command is given back.
  */
 function afterSignInCheck(
 	outcome: CommandOutcome,
 	interaction: CommandInteraction,
 	services: BotServices,
+	giveUseBack: () => void,
 ): CommandOutcome {
 	const { connection, guildId } = services;
 	const { followUp } = outcome;
@@ -74,6 +76,7 @@ function afterSignInCheck(
 			try {
 				await connection.accessToken(guildId);
 			} catch (cause) {
+				giveUseBack();
 				services.logger.info("interaction_refused", {
 					outcome: "no-access-token",
 					...describeFailure(cause),
@@ -191,7 +194,7 @@ export function createInteractionRouter(
 		// In sign-in mode the work starts only once the sign-in has given a
 		// current access token.
 		if (verdict.allowed) {
-			return afterSignInCheck(outcome, interaction, services);
+			return afterSignInCheck(outcome, interaction, services, verdict.giveBack);
 		}
 
 		services.logger.info("interaction_refused", {
