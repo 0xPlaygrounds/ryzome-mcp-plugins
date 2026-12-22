@@ -112,6 +112,27 @@ The public address is part of the sign-in, and the host only hands one out after
 - A new bot token must be the same Discord application's. With another application's token the bot refuses to start, so that it cannot take the other application's server list for its own.
 - When it is told to stop, the bot finishes a sign-in or a token refresh that is under way first. The draining time in the table above covers it.
 
+### `/ask`, for test servers only
+
+`/ask` is off unless the service has `DISCORD_RYZOME_ASK` set to `on`. Leave the variable out of every service whose Ryzome account holds real material. A run that `/ask` starts can read and edit everything in the connected account and can use the web, and the bot cannot narrow that. The README describes the command.
+
+| Need | Value |
+| --- | --- |
+| Variable `DISCORD_RYZOME_ASK` | `on`, on a test service only. Unset or `off` everywhere else. Any other value stops the start. |
+| Sign-in app | Three more permissions than the three for documents and files: to read conversations, to write conversations and to run AI. Without them a sign-in with `/ask` on connects nothing. |
+| Ryzome account | One that holds only test material. Each question spends its AI credits. |
+
+Switching the variable on or off ends the server's sign-in, because the bot then asks for other permissions than the sign-in has. So the order is:
+
+1. In Ryzome, allow the three permissions on the sign-in app. Expect the app's sign-ins to end when its permissions are saved.
+2. Set `DISCORD_RYZOME_ASK` to `on` and deploy.
+3. Read the log. Its lines are the ones in the table above, and none of them says whether `/ask` is on. One more line can appear: `ask_off` with the outcome `needs-sign-in`. It means the service has an API key, and `/ask` is not registered.
+4. Someone with Manage Server runs `/ryzome connect`. `/ryzome status` then lists `/ask` among the commands that are on, with its warning. That line of `/ryzome status` is also how to check that `/ask` is off on any other service.
+
+To switch it off, remove the variable, deploy, and run `/ryzome connect` again.
+
+When the service is told to stop, a question that is still waiting is told that the bot is restarting, and the bot asks Ryzome to delete its conversation. The run is not cancelled and may go on in Ryzome.
+
 ### Stopping it
 
 Each of these is one step by the account owner: clear the Interactions Endpoint URL on the Discord application, which stops the commands and loses nothing; remove the deployment; reset the bot token; or disable the sign-in app in Ryzome, which cuts the bot off from the account. `/ryzome disconnect` in the server ends the sign-in and deletes the bot's records for it.
