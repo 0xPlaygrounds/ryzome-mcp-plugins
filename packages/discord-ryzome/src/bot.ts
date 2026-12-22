@@ -283,17 +283,20 @@ async function serve(
 			});
 		}
 
-		// A server marked missing gets no weekly refresh. Its sign-in is being
-		// cancelled, and a refresh would renew it for a server the bot has left.
-		if (absences.missingSince(guildId) !== undefined) return;
+		try {
+			// A server marked missing gets no weekly refresh. Its sign-in is being
+			// cancelled, and a refresh would renew it for a server the bot has
+			// left. Nor does one whose note of an absence cannot be read.
+			if (absences.missingSince(guildId) !== undefined) return;
 
-		await connection?.keepAlive(guildId).catch((cause: unknown) => {
+			await connection?.keepAlive(guildId);
+		} catch (cause) {
 			logger.error("grant_refresh", {
 				outcome: "failed",
 				...describeFailure(cause),
 				guildId,
 			});
-		});
+		}
 	};
 
 	let lastRun = hourly();

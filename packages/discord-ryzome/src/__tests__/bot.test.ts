@@ -524,6 +524,33 @@ describe("startBot with a sign-in that has been idle", () => {
 		expect(refreshes(install)).toEqual([]);
 	});
 
+	it("keeps running, and renews nothing, when the hourly run cannot read the records file", async () => {
+		vi.useFakeTimers({ toFake: [...timers], now: START_TIME });
+
+		const { env, install, discord, answer, guildListsAsked } =
+			await establishedInstall();
+
+		discord.botIsInServer = true;
+
+		const bot = await start(env, answer);
+
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+
+		// From here on, every look at the note of an absence fails.
+		install.records.exec("DROP TABLE absences");
+		vi.setSystemTime(START_TIME + KEEP_ALIVE_AFTER_MS);
+		await vi.advanceTimersByTimeAsync(REMOVAL_CHECK_INTERVAL_MS);
+
+		await vi.waitFor(() =>
+			expect(bot.logLines.map((line) => JSON.parse(line))).toContainEqual(
+				expect.objectContaining({ event: "grant_refresh", outcome: "failed" }),
+			),
+		);
+
+		expect(refreshes(install)).toEqual([]);
+		expect((await fetch(`${bot.url}/healthz`)).status).toBe(200);
+	});
+
 	it("lets a refresh under way finish before it closes the file", async () => {
 		vi.useFakeTimers({
 			toFake: [...timers],
