@@ -482,28 +482,53 @@ describe("createAskLibrary, when Ryzome cannot be asked", () => {
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
 
-	it("gives up on a call that Ryzome does not answer in 15 seconds, and still tries to delete", async () => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	it.each([
+		{ call: "createConversation", conversation: "removed" },
+		{ call: "addConversationMessage", conversation: "removed" },
+		// A run may have been started, so its conversation is not deleted.
+		{ call: "startRun", conversation: "kept" },
+		{ call: "listConversationMessages", conversation: "removed" },
+		{ call: "deleteConversations", conversation: "not-removed" },
+	] as const)(
+		"gives up on $call when Ryzome does not answer it in 15 seconds (conversation $conversation)",
+		async ({ call, conversation: fate }) => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-		const gateway = handGateway();
+			let reached = () => {};
 
-		gateway.createConversation.mockReturnValue(new Promise(() => {}));
+			const called = new Promise<void>((resolve) => {
+				reached = resolve;
+			});
 
-		const report = createAskLibrary(gateway, {
-			stopped: new AbortController().signal,
-		}).ask({ bundleId: BUNDLE_ID, question: QUESTION });
+			const unanswered = () => {
+				reached();
 
-		await vi.advanceTimersByTimeAsync(15_000 - 1);
-		expect(gateway.deleteConversations).not.toHaveBeenCalled();
+				return new Promise<never>(() => {});
+			};
 
-		await vi.advanceTimersByTimeAsync(1);
+			const { sleep, now } = steppedClock();
 
-		const { result } = await report;
+			const report = createAskLibrary(
+				{ ...askGateway(), [call]: unanswered },
+				{ stopped: new AbortController().signal, sleep, now },
+			).ask({ bundleId: BUNDLE_ID, question: QUESTION });
 
-		expect(result.outcome === "error" && result.cause).toBeInstanceOf(
-			RyzomeSlowError,
-		);
-		expect(gateway.deleteConversations).toHaveBeenCalledOnce();
-		expect(gateway.addConversationMessage).not.toHaveBeenCalled();
-	});
+			await called;
+			await vi.advanceTimersByTimeAsync(15_000 - 1);
+			await expect(Promise.race([report, "waiting"])).resolves.toBe("waiting");
+
+			await vi.advanceTimersByTimeAsync(1);
+
+			const { result, conversation } = await report;
+
+			// The failure is the question's, or the delete's when the delete was slow.
+			const failure =
+				conversation.state === "not-removed"
+					? conversation.cause
+					: result.outcome === "error" && result.cause;
+
+			expect(failure).toBeInstanceOf(RyzomeSlowError);
+			expect(conversation.state).toBe(fate);
+		},
+	);
 });
