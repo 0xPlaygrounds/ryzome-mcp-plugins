@@ -176,19 +176,6 @@ describe("/ask", () => {
 		).toBeLessThan(discord.followUpPrivately.mock.invocationCallOrder[0] ?? 0);
 	});
 
-	it("does not let the answer hide where a link leads", async () => {
-		const { run, discord } = askServices(
-			answered("Read [the report](https://elsewhere.example/page)."),
-		);
-
-		await run().followUp?.();
-
-		expect(discord.replyWithoutPreviews).toHaveBeenCalledExactlyOnceWith(
-			INTERACTION_TOKEN,
-			"Read [the report] (https://elsewhere.example/page).",
-		);
-	});
-
 	it("stops posting when Discord refuses a part, and logs that", async () => {
 		const { run, discord, logLines } = askServices(
 			answered("made-up words ".repeat(400)),

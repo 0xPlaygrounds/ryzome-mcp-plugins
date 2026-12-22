@@ -89,8 +89,6 @@ interface Behaviour {
 	/** How many looks a run takes until it has ended. Infinity: it never ends. */
 	looksUntilEnd: number;
 	ending: RunEnding;
-	/** False once the sign-in has been cancelled at Ryzome. */
-	acceptsToken: boolean;
 }
 
 const hexId = z.string().regex(/^[0-9a-f]{24}$/);
@@ -166,7 +164,6 @@ export function fakeRyzome() {
 		],
 		looksUntilEnd: 2,
 		ending: { status: "Completed" },
-		acceptsToken: true,
 	};
 
 	const newId = () => {
@@ -352,10 +349,6 @@ export function fakeRyzome() {
 
 		requests.push(seen);
 
-		if (!behaviour.acceptsToken) {
-			return new Response("Unauthorized", { status: 401 });
-		}
-
 		const failure = failures.get(route);
 		const refusal = refusals.get(route);
 
@@ -409,26 +402,19 @@ export type FakeRyzome = ReturnType<typeof fakeRyzome>;
 
 /**
  * The calls of `/ask` through ryzome-core's own clients, the way the bot
- * builds them, for one access token. The global `fetch` must be the fake's
- * when this is called.
+ * builds them, with no sign-in in between. The global `fetch` must be the
+ * fake's when this is called.
  */
-export function askClients(accessToken = ACCESS_TOKEN) {
+export function askGateway(): AskGateway {
 	const settings = {
-		accessToken,
+		accessToken: ACCESS_TOKEN,
 		authMode: "bearer",
 		apiUrl: RYZOME_API_URL,
 		appUrl: RYZOME_APP_URL,
 	} as const;
 
-	return {
-		conversations: new RyzomeClient(settings),
-		runs: createRunCalls(settings),
-	};
-}
-
-/** The same calls as one gateway, with no sign-in in between. */
-export function askGateway(accessToken = ACCESS_TOKEN): AskGateway {
-	const { conversations, runs } = askClients(accessToken);
+	const conversations = new RyzomeClient(settings);
+	const runs = createRunCalls(settings);
 
 	return {
 		createConversation: (...input) =>

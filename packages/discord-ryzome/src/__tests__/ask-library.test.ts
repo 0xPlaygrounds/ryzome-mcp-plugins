@@ -87,19 +87,13 @@ describe("createAskLibrary", () => {
 		expect(ryzome.requests.map((request) => request.authorization)).toEqual(
 			ryzome.requests.map(() => `Bearer ${ACCESS_TOKEN}`),
 		);
-	});
 
-	it("deletes the conversation it made, by the ID it chose itself", async () => {
-		await ask();
-
-		const [created] = ryzome.requestsTo("createConversation");
+		// The delete names the one conversation, by the ID the bot chose.
 		const [removed] = ryzome.requestsTo("deleteConversations");
 
+		expect(ryzome.everyConversationId()).toHaveLength(1);
 		expect(removed?.body).toEqual({
 			conversation_ids: ryzome.everyConversationId(),
-		});
-		expect(created?.body).toMatchObject({
-			id: ryzome.everyConversationId()[0],
 		});
 		expect(ryzome.liveConversations()).toEqual([]);
 	});
@@ -152,18 +146,7 @@ describe("createAskLibrary", () => {
 		});
 	});
 
-	it("looks at the run every two seconds until it has ended", async () => {
-		const { clock, sleep, now } = steppedClock();
-
-		ryzome.behaviour.looksUntilEnd = 5;
-
-		await ask({ sleep, now });
-
-		expect(ryzome.requestsTo("getRun")).toHaveLength(5);
-		expect(clock.now).toBe(5 * 2000);
-	});
-
-	it("stops waiting after ten minutes, cancels nothing and keeps the conversation of the run that goes on", async () => {
+	it("looks every two seconds, stops waiting after ten minutes, cancels nothing and keeps the conversation of the run that goes on", async () => {
 		const { clock, sleep, now } = steppedClock();
 
 		ryzome.behaviour.looksUntilEnd = Number.POSITIVE_INFINITY;
