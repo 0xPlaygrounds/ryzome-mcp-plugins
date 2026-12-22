@@ -83,8 +83,10 @@ export type AccountCheck = (
 export interface RyzomeConnection {
 	status(guildId: string): ConnectionStatus;
 	/**
-	 * A current access token for the server, refreshed first when needed.
-	 * Throws `NotConnectedError` or `RyzomeUnreachableError`.
+	 * A current access token for the server, refreshed first when needed. While
+	 * the server's sign-in is being stored or cancelled it waits, and answers
+	 * for the sign-in that is in place afterwards. Throws `NotConnectedError`
+	 * or `RyzomeUnreachableError`.
 	 */
 	accessToken(guildId: string): Promise<string>;
 	/** Drops the access token held in memory, after Ryzome refused it. */
@@ -184,7 +186,10 @@ function failureFields(cause: unknown) {
  *
  * Finishing a sign-in, disconnecting and ending a grant take turns for each
  * server, in the order they were asked for. So none of them sees a grant that
- * another is halfway through storing or removing.
+ * another is halfway through storing or removing. A turn waits for the
+ * refresh that was running when it began, and no refresh starts until the
+ * turns have ended: a token refreshed while it is being cancelled would leave
+ * its replacement alive at Ryzome with nobody holding it.
  */
 export function createRyzomeConnection(
 	settings: ConnectionSettings,
@@ -351,6 +356,27 @@ export function createRyzomeConnection(
 		return result;
 	};
 
+	/**
+	 * Runs `next` once no change to the server's sign-in is under way or
+	 * waiting. The last look and `next` happen in one step, so a change cannot
+	 * begin between them, and a refresh that `next` starts is one the following
+	 * change will wait for.
+	 */
+	const afterTurns = async <Result>(
+		guildId: string,
+		next: () => Result,
+	): Promise<Awaited<Result>> => {
+		for (
+			let turn = turns.get(guildId);
+			turn !== undefined;
+			turn = turns.get(guildId)
+		) {
+			await turn;
+		}
+
+		return await next();
+	};
+
 	const revokeAtRyzome = async (guildId: string): Promise<RevokeOutcome> => {
 		const grant = grants.find(guildId);
 
@@ -479,14 +505,16 @@ export function createRyzomeConnection(
 			};
 		},
 
-		async accessToken(guildId) {
-			const held = accessTokens.get(guildId);
+		accessToken(guildId) {
+			return afterTurns(guildId, () => {
+				const held = accessTokens.get(guildId);
 
-			if (held && held.expiresAt - now() > ACCESS_TOKEN_MARGIN_MS) {
-				return held.token;
-			}
+				if (held && held.expiresAt - now() > ACCESS_TOKEN_MARGIN_MS) {
+					return held.token;
+				}
 
-			return refresh(guildId);
+				return refresh(guildId);
+			});
 		},
 
 		forgetAccessToken(guildId) {
@@ -574,14 +602,16 @@ export function createRyzomeConnection(
 		},
 
 		async keepAlive(guildId) {
-			const grant = grants.find(guildId);
+			await afterTurns(guildId, async () => {
+				const grant = grants.find(guildId);
 
-			if (grant?.state !== "connected") return;
+				if (grant?.state !== "connected") return;
 
-			if (now() - Date.parse(grant.refreshedAt) < KEEP_ALIVE_AFTER_MS) return;
+				if (now() - Date.parse(grant.refreshedAt) < KEEP_ALIVE_AFTER_MS) return;
 
-			// The refresh logs its own outcome.
-			await refresh(guildId).catch(() => {});
+				// The refresh logs its own outcome.
+				await refresh(guildId).catch(() => {});
+			});
 		},
 	};
 }

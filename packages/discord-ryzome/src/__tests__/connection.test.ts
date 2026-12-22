@@ -710,6 +710,88 @@ describe("changes that overlap", () => {
 		},
 	);
 
+	it.each(["disconnect", "endGrant"] as const)(
+		"no refresh starts while %s is cancelling the sign-in, so no new token outlives it",
+		async (ending) => {
+			const fixture = signInFixture();
+
+			await fixture.signIn();
+			// The access token has run out, so the next command would refresh.
+			fixture.clock.now += TOKEN_LIFE_MS;
+
+			const answerRevoke = fixture.server.holdNextAnswer();
+			const ended = fixture.connection[ending](GUILD_ID);
+
+			await quiet();
+
+			// A command arrives while Ryzome is being asked to cancel.
+			const asked = fixture.connection.accessToken(GUILD_ID).then(
+				(token) => token,
+				(cause: unknown) => cause,
+			);
+
+			await quiet();
+
+			expect(fixture.server.requestsTo("token", "refresh_token")).toEqual([]);
+
+			answerRevoke();
+
+			expect(await ended).toBe("revoked");
+			expect(await asked).toBeInstanceOf(NotConnectedError);
+			// The stored token was cancelled while it was still unspent, and
+			// nothing was issued after it.
+			expect(fixture.server.requestsTo("token", "refresh_token")).toEqual([]);
+			expect(fixture.server.revoked).toEqual([
+				"made-up-access-token-1",
+				"made-up-refresh-token-1",
+			]);
+		},
+	);
+
+	it("the weekly refresh does not start while a disconnect is cancelling the sign-in", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+		fixture.clock.now += KEEP_ALIVE_AFTER_MS;
+
+		const answerRevoke = fixture.server.holdNextAnswer();
+		const disconnected = fixture.connection.disconnect(GUILD_ID);
+
+		await quiet();
+
+		const keptAlive = fixture.connection.keepAlive(GUILD_ID);
+
+		await quiet();
+		answerRevoke();
+
+		expect(await disconnected).toBe("revoked");
+		await keptAlive;
+		expect(fixture.server.requestsTo("token", "refresh_token")).toEqual([]);
+	});
+
+	it("a command that arrives while a disconnect is cancelling waits, and gets the sign-in that is in place afterwards", async () => {
+		const fixture = signInFixture();
+
+		await fixture.signIn();
+
+		const answerRevoke = fixture.server.holdNextAnswer();
+		const disconnected = fixture.connection.disconnect(GUILD_ID);
+
+		await quiet();
+
+		// The access token in memory is still good by the clock. It is the one
+		// being cancelled, so it is not handed out.
+		const asked = fixture.connection.accessToken(GUILD_ID);
+		const signedIn = fixture.signIn();
+
+		await quiet();
+		answerRevoke();
+
+		expect(await disconnected).toBe("revoked");
+		expect((await signedIn).outcome).toBe("connected");
+		expect(await asked).toBe("made-up-access-token-2");
+	});
+
 	it("a disconnect makes a sign-in link that is still open stop working", async () => {
 		const fixture = signInFixture();
 		const open = approvedSignIn(fixture);
