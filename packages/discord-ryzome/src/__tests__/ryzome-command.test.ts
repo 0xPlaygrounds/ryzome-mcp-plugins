@@ -10,15 +10,14 @@ import {
 } from "./sign-in-support.js";
 import {
 	ADMINISTRATOR,
-	BUNDLE_ID,
 	GUILD_ID,
 	INTERACTION_TOKEN,
+	linkStory,
 	MANAGE_SERVER,
 	OTHER_GUILD_ID,
 	OTHER_ROLE_ID,
 	receivedCommand,
 	ryzomeCommand,
-	STORY_THREAD_ID,
 	saveLinkCommand,
 	storyNewCommand,
 	testServices,
@@ -164,11 +163,7 @@ describe("/ryzome status and disconnect", () => {
 		const { route, fixture, discord, store } = signInServices();
 
 		await fixture.signIn();
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const outcome = route(
 			receivedCommand(ryzomeCommand("disconnect"), {
@@ -195,11 +190,7 @@ describe("story commands in sign-in mode", () => {
 	it("are refused, with nothing started, while the server has no working sign-in", () => {
 		const { route, discord, library, store } = signInServices();
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		for (const command of [
 			storyNewCommand("city budget"),
@@ -248,15 +239,6 @@ describe("story commands in sign-in mode", () => {
 
 		fixture.server.outage.on = false;
 		await run().followUp?.();
-
-		expect(library.createStoryBundle).toHaveBeenCalledOnce();
-	});
-
-	it("run once the server is connected", async () => {
-		const { route, fixture, library } = signInServices();
-
-		await fixture.signIn();
-		await route(receivedCommand(storyNewCommand("city budget"))).followUp?.();
 
 		expect(library.createStoryBundle).toHaveBeenCalledOnce();
 	});

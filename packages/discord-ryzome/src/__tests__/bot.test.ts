@@ -11,7 +11,6 @@ import {
 } from "../removal-check.js";
 import {
 	CLIENT_ID,
-	discordSigner,
 	fakeSignInServer,
 	ISSUER,
 	START_TIME,
@@ -21,8 +20,10 @@ import {
 import {
 	ADMINISTRATOR,
 	BUNDLE_ID,
+	discordSigner,
 	EDITORS_ROLE_ID,
 	GUILD_ID,
+	linkStory,
 	OTHER_GUILD_ID,
 	STORY_THREAD_ID,
 	temporaryStorePath,
@@ -263,11 +264,7 @@ async function establishedInstall(held: Held = { signIn: true, story: true }) {
 	if (held.signIn) await install.signIn();
 
 	if (held.story) {
-		install.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(install.stories);
 	}
 
 	const discord = {

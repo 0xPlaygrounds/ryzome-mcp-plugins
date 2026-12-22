@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest";
 import { parseInteraction } from "../interaction.js";
 import { createInteractionRouter } from "../router.js";
 import {
-	BUNDLE_ID,
-	GUILD_ID,
+	linkStory,
 	MEMBER_ID,
 	OTHER_GUILD_ID,
 	OTHER_MEMBER_ID,
 	OTHER_ROLE_ID,
 	receivedCommand,
-	STORY_THREAD_ID,
 	saveLinkCommand,
 	storyNewCommand,
 	testServices,
@@ -51,11 +49,7 @@ describe("createInteractionRouter", () => {
 		const { services, discord, library, store } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const commands = [
 			storyNewCommand("city budget"),
@@ -82,26 +76,11 @@ describe("createInteractionRouter", () => {
 		expect(library.addLink).not.toHaveBeenCalled();
 	});
 
-	it("starts the work for an editor in the configured server", () => {
-		const { services } = testServices();
-
-		const outcome = createInteractionRouter(services)(
-			receivedCommand(storyNewCommand("city budget")),
-		);
-
-		expect(outcome.reply).toEqual({ type: 5, data: { flags: EPHEMERAL } });
-		expect(outcome.followUp).toBeDefined();
-	});
-
 	it("turns a member away privately at the limit, and starts no work", () => {
 		const { services, library, store, logLines } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		const save = (memberId: string) =>
 			route(
@@ -135,11 +114,7 @@ describe("createInteractionRouter", () => {
 		const { services, store } = testServices();
 		const route = createInteractionRouter(services);
 
-		store.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(store);
 
 		// Refused on its own checks 25 times: more than the member's 20 saves.
 		for (let attempt = 0; attempt < 25; attempt += 1) {

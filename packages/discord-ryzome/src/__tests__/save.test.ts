@@ -10,10 +10,10 @@ import {
 	DISCORD_FILE_URL,
 	GUILD_ID,
 	INTERACTION_TOKEN,
+	linkStory,
 	OTHER_GUILD_ID,
 	OTHER_THREAD_ID,
 	PDF_BYTES,
-	STORY_THREAD_ID,
 	saveFileCommand,
 	saveLinkCommand,
 	testServices,
@@ -22,11 +22,7 @@ import {
 function storyServices() {
 	const context = testServices();
 
-	context.store.link({
-		guildId: GUILD_ID,
-		threadId: STORY_THREAD_ID,
-		bundleId: BUNDLE_ID,
-	});
+	linkStory(context.store);
 
 	return context;
 }
@@ -153,45 +149,45 @@ describe("/save", () => {
 		[
 			"a file from another host",
 			{ filename: "report.pdf", url: "https://files.example/report.pdf" },
+			"didn't come from Discord's own file storage",
 		],
 		[
 			"a file over the size limit",
 			{ filename: "report.pdf", size: 20 * 1024 * 1024 + 1 },
+			`over 20 MB. Add it in Ryzome instead: ${BUNDLE_URL}`,
 		],
 		[
 			"audio, by its type",
 			{ filename: "notes.pdf", content_type: "audio/mpeg" },
+			`Add the recording in Ryzome instead: ${BUNDLE_URL}`,
 		],
-		["video, by its extension", { filename: "Interview.MP4" }],
+		// By extension alone, with no type declared: without the recording rule
+		// this file would only be refused as an unsupported type.
+		[
+			"video, by its extension",
+			{ filename: "Interview.MP4" },
+			`Add the recording in Ryzome instead: ${BUNDLE_URL}`,
+		],
 		[
 			"a type that is not on the list",
 			{ filename: "notes.txt", content_type: "text/plain" },
+			"other types aren't supported yet",
 		],
-	])("refuses %s before any download", (_label, attachment) => {
-		const { services, library, downloadFile } = storyServices();
-		const outcome = save(saveFileCommand(attachment), services);
+	])(
+		"refuses %s before any download, and says why",
+		(_label, attachment, why) => {
+			const { services, library, downloadFile } = storyServices();
+			const outcome = save(saveFileCommand(attachment), services);
 
-		expect(outcome.reply).toMatchObject({ type: 4, data: { flags: 64 } });
-		expect(outcome.followUp).toBeUndefined();
-		expect(downloadFile).not.toHaveBeenCalled();
-		expect(library.addFile).not.toHaveBeenCalled();
-	});
-
-	it("sends a recording to Ryzome's own upload, and not to the unsupported-type answer", () => {
-		const { services } = storyServices();
-
-		// By extension alone, with no type declared: without the recording rule
-		// this file would only be refused as an unsupported type.
-		const outcome = save(
-			saveFileCommand({ filename: "Interview.MP4" }),
-			services,
-		);
-
-		expect(outcome.reply).toMatchObject({
-			type: 4,
-			data: { content: expect.stringContaining(BUNDLE_URL) },
-		});
-	});
+			expect(outcome.reply).toMatchObject({
+				type: 4,
+				data: { flags: 64, content: expect.stringContaining(why) },
+			});
+			expect(outcome.followUp).toBeUndefined();
+			expect(downloadFile).not.toHaveBeenCalled();
+			expect(library.addFile).not.toHaveBeenCalled();
+		},
+	);
 
 	it("runs three file saves at a time and tells a fourth to try again", async () => {
 		const { services, library, downloadFile, discord } = storyServices();

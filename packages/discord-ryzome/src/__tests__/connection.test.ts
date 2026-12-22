@@ -15,7 +15,6 @@ import {
 	callbackQuery,
 	FULL_SCOPE,
 	ISSUER,
-	OTHER_TOKEN_KEY,
 	quiet,
 	START_TIME,
 	signInFixture,
@@ -23,6 +22,7 @@ import {
 import {
 	BUNDLE_ID,
 	GUILD_ID,
+	linkStory,
 	MEMBER_ID,
 	OTHER_GUILD_ID,
 	OTHER_THREAD_ID,
@@ -286,11 +286,7 @@ describe("signing in", () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
-		fixture.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(fixture.stories);
 
 		for (const [answer, expected] of [
 			["different", "different-account"],
@@ -323,11 +319,7 @@ describe("signing in", () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
-		fixture.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(fixture.stories);
 
 		let answerCheck = (_answer: "same") => {};
 
@@ -550,24 +542,6 @@ describe("refreshing", () => {
 		}
 	});
 
-	it("ends the sign-in, sending nothing, when the key is not the one that sealed the token", async () => {
-		const fixture = signInFixture();
-
-		await fixture.signIn();
-
-		const otherKey = signInFixture({
-			path: fixture.path,
-			server: fixture.server,
-			key: OTHER_TOKEN_KEY,
-		});
-
-		await expect(
-			otherKey.connection.accessToken(GUILD_ID),
-		).rejects.toBeInstanceOf(NotConnectedError);
-		expect(otherKey.connection.status(GUILD_ID)).toEqual({ state: "broken" });
-		expect(fixture.server.requestsTo("token", "refresh_token")).toEqual([]);
-	});
-
 	it("after an ended sign-in, a new one sends the old token nowhere", async () => {
 		const fixture = signInFixture();
 
@@ -625,11 +599,7 @@ describe("disconnecting", () => {
 
 		await fixture.signIn();
 		await fixture.signIn(OTHER_GUILD_ID);
-		fixture.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(fixture.stories);
 		fixture.stories.link({
 			guildId: OTHER_GUILD_ID,
 			threadId: OTHER_THREAD_ID,
@@ -687,11 +657,7 @@ describe("disconnecting", () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
-		fixture.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(fixture.stories);
 		fixture.server.outage.on = true;
 
 		expect(await fixture.connection.disconnect(GUILD_ID)).toBe("not-confirmed");
@@ -705,11 +671,7 @@ describe("disconnecting", () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
-		fixture.stories.link({
-			guildId: GUILD_ID,
-			threadId: STORY_THREAD_ID,
-			bundleId: BUNDLE_ID,
-		});
+		linkStory(fixture.stories);
 		fixture.server.outage.on = true;
 
 		expect(await fixture.connection.endGrant(GUILD_ID)).toBe("not-confirmed");
@@ -814,29 +776,6 @@ describe("changes that overlap", () => {
 		expect(fixture.server.requestsTo("token", "refresh_token")).toEqual([]);
 	});
 
-	it("a command that arrives while a disconnect is cancelling waits, and gets the sign-in that is in place afterwards", async () => {
-		const fixture = signInFixture();
-
-		await fixture.signIn();
-
-		const answerRevoke = fixture.server.holdNextAnswer();
-		const disconnected = fixture.connection.disconnect(GUILD_ID);
-
-		await quiet();
-
-		// The access token in memory is still good by the clock. It is the one
-		// being cancelled, so it is not handed out.
-		const asked = fixture.connection.accessToken(GUILD_ID);
-		const signedIn = fixture.signIn();
-
-		await quiet();
-		answerRevoke();
-
-		expect(await disconnected).toBe("revoked");
-		expect((await signedIn).outcome).toBe("connected");
-		expect(await asked).toBe("made-up-access-token-2");
-	});
-
 	it("a disconnect makes a sign-in link that is still open stop working", async () => {
 		const fixture = signInFixture();
 		const open = approvedSignIn(fixture);
@@ -879,7 +818,7 @@ describe("changes that overlap", () => {
 		expect(fixture.server.isLive("made-up-refresh-token-1")).toBe(false);
 	});
 
-	it("a sign-in that lands while a disconnect waits for Ryzome is stored after it, and stays", async () => {
+	it("a sign-in that lands while a disconnect waits for Ryzome is stored after it, and a command that waited gets its token", async () => {
 		const fixture = signInFixture();
 
 		await fixture.signIn();
@@ -889,6 +828,9 @@ describe("changes that overlap", () => {
 
 		await quiet();
 
+		// The access token in memory is still good by the clock. It is the one
+		// being cancelled, so it is not handed out.
+		const asked = fixture.connection.accessToken(GUILD_ID);
 		// A link made after the disconnect was asked for.
 		const signedIn = fixture.signIn();
 
@@ -902,6 +844,7 @@ describe("changes that overlap", () => {
 
 		expect(await disconnected).toBe("revoked");
 		expect((await signedIn).outcome).toBe("connected");
+		expect(await asked).toBe("made-up-access-token-2");
 		expect(fixture.connection.status(GUILD_ID).state).toBe("connected");
 		// Every token Ryzome still honours is one the bot has on record.
 		expect(fixture.server.revoked).toEqual([

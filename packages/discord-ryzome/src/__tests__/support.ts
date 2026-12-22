@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { openRecords } from "../records.js";
 import type { FileDownloader } from "../save-file.js";
 import type { BotServices } from "../services.js";
 import type { StoryLibrary } from "../story-library.js";
-import { createStoryStore } from "../story-store.js";
+import { createStoryStore, type StoryStore } from "../story-store.js";
 import { createUsageLimits } from "../usage-limits.js";
 
 // Every ID below is made up. None belongs to a real server, role, post or person.
@@ -47,6 +48,38 @@ export const INTERACTION_TOKEN = "made-up-interaction-token";
 
 export function temporaryStorePath(): string {
 	return join(mkdtempSync(join(tmpdir(), "discord-ryzome-")), "stories.sqlite");
+}
+
+/** A made-up Discord application key, and what Discord would sign a body with. */
+export function discordSigner() {
+	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+
+	const publicKeyHex = Buffer.from(
+		publicKey.export({ format: "jwk" }).x ?? "",
+		"base64url",
+	).toString("hex");
+
+	const signatureFor = (timestamp: string, body: string) =>
+		sign(null, Buffer.from(timestamp + body), privateKey).toString("hex");
+
+	const headersFor = (
+		body: string,
+		timestamp = String(Math.floor(Date.now() / 1000)),
+	) => ({
+		"X-Signature-Ed25519": signatureFor(timestamp, body),
+		"X-Signature-Timestamp": timestamp,
+	});
+
+	return { publicKeyHex, signatureFor, headersFor };
+}
+
+/** Records that the usual story post belongs to the usual bundle. */
+export function linkStory(store: Pick<StoryStore, "link">): void {
+	store.link({
+		guildId: GUILD_ID,
+		threadId: STORY_THREAD_ID,
+		bundleId: BUNDLE_ID,
+	});
 }
 
 /**
