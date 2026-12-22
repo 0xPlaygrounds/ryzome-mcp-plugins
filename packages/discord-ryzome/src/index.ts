@@ -25,6 +25,9 @@ async function main(): Promise<void> {
 	const uid = process.getuid?.();
 
 	refuseRootUser(uid);
+	// The first line of every start. The user ID shows on the host that the
+	// service did not start as root, also when a later step fails.
+	logger.info("starting", { uid });
 
 	const config = loadConfig(process.env);
 
@@ -73,8 +76,7 @@ async function main(): Promise<void> {
 
 	const port = await server.listen(config.port);
 
-	// The user ID shows on the host that the service did not start as root.
-	logger.info("listening", { port, uid });
+	logger.info("listening", { port });
 
 	const shutDown = () => {
 		logger.info("shutting_down");

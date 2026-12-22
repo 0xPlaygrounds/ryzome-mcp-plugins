@@ -3,6 +3,7 @@ import { RootUserError, refuseRootUser } from "../process-user.js";
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
 	vi.resetModules();
 });
 
@@ -36,5 +37,32 @@ describe("refuseRootUser", () => {
 		// A start that got as far as the settings would name the missing
 		// variables instead.
 		expect(written.join("")).toBe(`${new RootUserError().message}\n`);
+	});
+
+	it("logs the user it runs as in the first line of a start, before any setting is read", async () => {
+		const logged: string[] = [];
+
+		vi.spyOn(process, "getuid").mockReturnValue(1000);
+		vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		vi.spyOn(process.stdout, "write").mockImplementation((text) => {
+			logged.push(String(text));
+
+			return true;
+		});
+		// No settings in this start, so it stops right after the first line.
+		vi.stubEnv("DISCORD_PUBLIC_KEY", undefined);
+
+		// SAFETY: as above, the stand-in returns where the real exit never does.
+		const exit = vi
+			.spyOn(process, "exit")
+			.mockImplementation(() => undefined as never);
+
+		await import("../index.js");
+		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+		expect(JSON.parse(logged[0] ?? "{}")).toMatchObject({
+			event: "starting",
+			uid: 1000,
+		});
 	});
 });
