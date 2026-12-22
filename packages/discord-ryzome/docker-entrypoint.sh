@@ -18,6 +18,9 @@ if [ "$(id -u)" = "0" ]; then
 			;;
 	esac
 
+	# On a new volume a directory under /data is not there yet, and only root
+	# can make it. It is made after the check above, so nowhere else.
+	mkdir -p -- "$data_dir"
 	chown -R node:node "$data_dir"
 	exec setpriv --reuid=node --regid=node --init-groups "$@"
 fi

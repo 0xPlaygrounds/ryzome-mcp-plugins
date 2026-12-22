@@ -207,9 +207,14 @@ async function serve(
 		callback: connection ? createCallbackHandler(connection) : undefined,
 	});
 
-	/** Whether the bot holds a sign-in or story records for its server. */
+	/**
+	 * Whether the bot holds a sign-in, story records or the note of an absence
+	 * for its server. The note counts too: it holds the server's ID and a time,
+	 * and only the hourly check removes it.
+	 */
 	const holdsRecords = () =>
 		store.newestBundleId(guildId) !== undefined ||
+		absences.missingSince(guildId) !== undefined ||
 		(connection !== undefined &&
 			connection.status(guildId).state !== "not-connected");
 

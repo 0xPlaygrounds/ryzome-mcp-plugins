@@ -110,6 +110,8 @@ These exist only when the bot signs in to Ryzome. `connect` and `disconnect` nee
 
 While the server has no working sign-in, `/story new` and `/save` answer "Ryzome is disconnected. Someone with Manage Server needs to run /ryzome connect."
 
+A story that `/story new` is still opening when Ryzome is disconnected or connected again is not recorded, so no story stays on record for a sign-in that is gone. The reply says so, and the member runs `/story new` again.
+
 Signing in again with the same Ryzome account keeps every story post working. A sign-in by an account that does not own the server's newest story bundle is refused, because every older post would stop working. Being able to read the bundle is not enough: an account it is only shared with is refused too. The working sign-in is left alone until the new one has passed this check. To move to another account, run `/ryzome disconnect` first.
 
 ## Configuration
@@ -177,7 +179,7 @@ Discord does not tell this kind of bot that it was removed, so once an hour the 
 - Once the server has been missing for 24 hours, the bot deletes that server's records. With an API key there is no sign-in to cancel, and only this step applies.
 - If the server is listed again before then, nothing more happens. A cancelled sign-in stays cancelled, and someone runs `/ryzome connect`.
 
-A restart does not skip this. Once the bot is out of its server, Discord refuses the command registration, and normally that stops the start. While the bot still holds that server's sign-in or story records, it starts anyway: it answers every command "This bot isn't set up yet", logs why, and lets the hourly check run. The refused registration is not counted as one of the two answers. When Discord lists the server again, the bot registers its commands and serves them. A refused bot token still stops the start, and so does a refused registration when nothing of the server's is stored.
+A restart does not skip this. Once the bot is out of its server, Discord refuses the command registration, and normally that stops the start. While the bot still holds that server's sign-in, its story records or the note of when the server went missing, it starts anyway: it answers every command "This bot isn't set up yet", logs why, and lets the hourly check run. The refused registration is not counted as one of the two answers. When Discord lists the server again, the bot registers its commands and serves them. A refused bot token still stops the start, and so does a refused registration when nothing of the server's is stored.
 
 The bot never leaves a server by itself.
 

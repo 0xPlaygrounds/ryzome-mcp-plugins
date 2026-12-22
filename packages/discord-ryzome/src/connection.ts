@@ -82,10 +82,19 @@ export type AccountCheck = (
 export interface RyzomeConnection {
 	status(guildId: string): ConnectionStatus;
 	/**
-	 * A current access token for the server, refreshed first when needed.
-	 * Throws `NotConnectedError` or `RyzomeUnreachableError`.
+	 * A current access token for the server, refreshed first when needed. While
+	 * the server's sign-in is being stored or cancelled it waits, and answers
+	 * for the sign-in that is in place afterwards. Throws `NotConnectedError`
+	 * or `RyzomeUnreachableError`.
 	 */
 	accessToken(guildId: string): Promise<string>;
+	/**
+	 * A number that changes whenever a sign-in is stored for the server or the
+	 * server's records are deleted. Work that began under one sign-in compares
+	 * it before it records anything, so nothing is recorded for a sign-in that
+	 * has ended since.
+	 */
+	generation(guildId: string): number;
 	/** Drops the access token held in memory, after Ryzome refused it. */
 	forgetAccessToken(guildId: string): void;
 	/**
@@ -189,7 +198,10 @@ function failureFields(cause: unknown) {
  *
  * Finishing a sign-in, disconnecting and ending a grant take turns for each
  * server, in the order they were asked for. So none of them sees a grant that
- * another is halfway through storing or removing.
+ * another is halfway through storing or removing. A turn waits for the
+ * refresh that was running when it began, and no refresh starts until the
+ * turns have ended: a token refreshed while it is being cancelled would leave
+ * its replacement alive at Ryzome with nobody holding it.
  *
  * The scopes the bot asks for depend on its settings. A stored grant that was
  * approved under another set is never used: its first refresh cancels it at
@@ -205,6 +217,12 @@ export function createRyzomeConnection(
 	const pending = settings.pending ?? createPendingSignIns(now);
 	const accessTokens = new Map<string, HeldAccessToken>();
 	const refreshes = new Map<string, Promise<string>>();
+	const generations = new Map<string, number>();
+
+	/** From here on, work that began under the earlier sign-in records nothing. */
+	const startGeneration = (guildId: string) => {
+		generations.set(guildId, (generations.get(guildId) ?? 0) + 1);
+	};
 
 	const hold = (guildId: string, issued: IssuedTokens) => {
 		accessTokens.set(guildId, {
@@ -391,6 +409,27 @@ export function createRyzomeConnection(
 		return result;
 	};
 
+	/**
+	 * Runs `next` once no change to the server's sign-in is under way or
+	 * waiting. The last look and `next` happen in one step, so a change cannot
+	 * begin between them, and a refresh that `next` starts is one the following
+	 * change will wait for.
+	 */
+	const afterTurns = async <Result>(
+		guildId: string,
+		next: () => Result,
+	): Promise<Awaited<Result>> => {
+		for (
+			let turn = turns.get(guildId);
+			turn !== undefined;
+			turn = turns.get(guildId)
+		) {
+			await turn;
+		}
+
+		return await next();
+	};
+
 	const revokeAtRyzome = async (guildId: string): Promise<RevokeOutcome> => {
 		const grant = grants.find(guildId);
 
@@ -471,6 +510,14 @@ export function createRyzomeConnection(
 
 		await settleRefresh(guildId);
 
+		// A story that was recorded while the account was being checked has not
+		// been checked itself. The person signs in again, and then it is.
+		if (stories.newestBundleId(guildId) !== bundleId) {
+			await discard(issued);
+
+			return report("unverified", guildId);
+		}
+
 		const earlier = grants.find(guildId);
 
 		// Only a token that is certainly unspent is sent for cancelling. A
@@ -495,6 +542,7 @@ export function createRyzomeConnection(
 			return report("storage-failed", guildId);
 		}
 
+		startGeneration(guildId);
 		hold(guildId, issued);
 
 		if (earlierToken !== undefined) {
@@ -519,14 +567,20 @@ export function createRyzomeConnection(
 			};
 		},
 
-		async accessToken(guildId) {
-			const held = accessTokens.get(guildId);
+		accessToken(guildId) {
+			return afterTurns(guildId, () => {
+				const held = accessTokens.get(guildId);
 
-			if (held && held.expiresAt - now() > ACCESS_TOKEN_MARGIN_MS) {
-				return held.token;
-			}
+				if (held && held.expiresAt - now() > ACCESS_TOKEN_MARGIN_MS) {
+					return held.token;
+				}
 
-			return refresh(guildId);
+				return refresh(guildId);
+			});
+		},
+
+		generation(guildId) {
+			return generations.get(guildId) ?? 0;
 		},
 
 		forgetAccessToken(guildId) {
@@ -590,6 +644,7 @@ export function createRyzomeConnection(
 
 				grants.remove(guildId);
 				stories.forgetGuild(guildId);
+				startGeneration(guildId);
 				absences.clear(guildId);
 				accessTokens.delete(guildId);
 				logger.info("disconnect", { outcome, guildId });
@@ -614,18 +669,23 @@ export function createRyzomeConnection(
 		},
 
 		async keepAlive(guildId) {
-			const grant = grants.find(guildId);
+			await afterTurns(guildId, async () => {
+				const grant = grants.find(guildId);
 
-			if (grant?.state !== "connected") return;
+				if (grant?.state !== "connected") return;
 
-			const due = now() - Date.parse(grant.refreshedAt) >= KEEP_ALIVE_AFTER_MS;
+				const due =
+					now() - Date.parse(grant.refreshedAt) >= KEEP_ALIVE_AFTER_MS;
 
-			// A grant approved under other permissions is not left waiting for its
-			// first use. The refresh ends it.
-			if (!due && grantedScopes(grant.scope, oauth.scopes) === "exact") return;
+				// A grant approved under other permissions is not left waiting for
+				// its first use. The refresh ends it.
+				if (!due && grantedScopes(grant.scope, oauth.scopes) === "exact") {
+					return;
+				}
 
-			// The refresh logs its own outcome.
-			await refresh(guildId).catch(() => {});
+				// The refresh logs its own outcome.
+				await refresh(guildId).catch(() => {});
+			});
 		},
 	};
 }
