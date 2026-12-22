@@ -27,11 +27,11 @@ Two things to keep in step by hand:
 | Need | Value |
 | --- | --- |
 | Port | The host sets `PORT` and the bot listens on it. |
-| Health check | `GET /healthz` answers 200 without calling Discord or Ryzome. |
-| Public route | `POST /interactions`, over HTTPS. |
+| Health check | `GET /healthz` answers 200 without calling Discord or Ryzome. It says that the process is up, not that the bot is set up. See "Healthy is not the same as set up". |
+| Public routes | `POST /interactions`, over HTTPS. With sign-in also `GET /oauth/callback`, on the same address. |
 | Disk | A persistent volume mounted at `/data`. `DISCORD_RYZOME_DB_PATH` names a file on it. |
 | Instances | One. The story records are in a SQLite file, and a SQLite file cannot be shared. |
-| Variables | Listed in this package's README. The bot token and the Ryzome key are typed into the host by the account owner. They are never stored in this repository, in CI or in an issue. |
+| Variables | Listed in this package's README. The secrets are typed into the host by the account owner: the bot token, and either the Ryzome key or, with sign-in, the token key (`DISCORD_RYZOME_TOKEN_KEY`). They are never stored in this repository, in CI or in an issue. |
 
 Server IDs, role IDs, hostnames and newsroom names stay out of this repository, its issues and its pull requests.
 
@@ -45,7 +45,7 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 | Root directory | Empty (the repository root) | The Dockerfile needs the whole workspace as its build context. |
 | Variable `RAILWAY_DOCKERFILE_PATH` | `/packages/discord-ryzome/Dockerfile` | Railway looks for a Dockerfile at the root unless this is set. |
 | Watch paths | `/packages/discord-ryzome/**`, `/packages/ryzome-core/**`, `/packages/canvas-layout-ts/**`, `/pnpm-lock.yaml`, `/pnpm-workspace.yaml`, `/package.json` | A change to another plugin does not redeploy the bot. |
-| Healthcheck path | `/healthz` | A deploy goes live only after this answers 200. |
+| Healthcheck path | `/healthz` | A deploy goes live only after this answers 200. That shows the process is up. Whether the bot is set up is in the deploy log, see "Healthy is not the same as set up". |
 | Variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `30` | Railway gives a stopping instance 0 seconds between SIGTERM and SIGKILL unless this is set. The bot waits up to 25 seconds for saves in progress when it is told to stop. |
 | Wait for CI | On | A commit whose GitHub workflows fail is not deployed. |
 | Automatic deploys | Off after the first good deploy | While they are on, every commit on the connected branch is deployed and runs with the service's secrets. Keep them off until the package has a named owner and required review. "Deploy Latest Commit" in Railway's command palette deploys by hand. |
@@ -57,7 +57,55 @@ Railway does not accept `railway.json` or `railway.toml` for new services and st
 
 Notes:
 
-- Seal the bot token and the Ryzome key in Railway. A sealed value reaches the service and cannot be read back in the dashboard or through the API.
+- Seal every secret in Railway: the bot token, and the Ryzome key or the token key. A sealed value reaches the service and cannot be read back in the dashboard or through the API. It is not copied when a service or an environment is duplicated, so a second service needs its secrets typed in again.
 - With `RAILWAY_RUN_UID=0` the process runs as root inside its container on Railway. This goes away when the records move from a volume to a database.
 - A service with a volume has a short gap on every redeploy, because the old instance stops before the new one starts. Slash commands used in that gap fail and can be run again.
 - Wait for CI looks at every workflow that runs on the commit. A failed publish workflow therefore also holds a bot deploy back. "Deploy Latest Commit" in Railway's command palette deploys by hand.
+
+## Sign in with Ryzome
+
+A service for a newsroom's own server signs in to Ryzome and holds no Ryzome key. Give it `RYZOME_OAUTH_CLIENT_ID` and leave `RYZOME_API_KEY` out: with both set the bot refuses to start. The README describes the sign-in itself. This section is what the host needs for it.
+
+| Need | Value |
+| --- | --- |
+| Route | `GET /oauth/callback`, on the same public address as `/interactions`. Ryzome sends the browser there after someone approves the bot. |
+| Variable `DISCORD_RYZOME_PUBLIC_URL` | The service's own public `https` address, with nothing after the host. On Railway, `https://${{RAILWAY_PUBLIC_DOMAIN}}` gives it without a hostname in any file. |
+| Variable `RYZOME_OAUTH_CLIENT_ID` | The client ID of the sign-in app registered in Ryzome for this service. Not a secret. |
+| Secret `DISCORD_RYZOME_TOKEN_KEY` | 32 random bytes in base64. The account owner makes it on their own machine, for example with `openssl rand -base64 32`, types it into the host and seals it. Nobody else makes, sees or stores it, and every service gets a key of its own. |
+| Variable `RYZOME_OAUTH_ISSUER` | Leave it unset. It decides where the sign-in is sent, and the default is Ryzome's own sign-in service. |
+| Sign-in app | Registered once in Ryzome by a Ryzome admin, as a public client with no secret. Its redirect address is the public address followed by `/oauth/callback`, character for character. One app for each service. |
+
+### The order of a first deploy
+
+The public address is part of the sign-in, and the host only hands one out after a deploy. So the bot starts before it is complete: while any variable without a default is missing it runs in setup mode, answers `/healthz`, and serves no command.
+
+1. Deploy with what is known. The Discord application's public key is enough for the next steps.
+2. Generate the public domain.
+3. Save the public address followed by `/interactions` as the Interactions Endpoint URL in Discord's Developer Portal. Discord's test request is answered in setup mode once `DISCORD_PUBLIC_KEY` is set.
+4. Set `DISCORD_RYZOME_PUBLIC_URL`, and register the sign-in app in Ryzome with the redirect address.
+5. Set `RYZOME_OAUTH_CLIENT_ID`, the token key, and the server, forum and role IDs. Deploy again.
+6. Read the deploy log, as described next. Then someone with Manage Server runs `/ryzome connect` in the server.
+
+### Healthy is not the same as set up
+
+`/healthz` answers 200 as soon as the process listens, and that is all a green deploy shows. After every deploy, read the log:
+
+| Log line | What it means |
+| --- | --- |
+| `setup_needed`, with `missing` naming variables | Setup mode. No command is registered, and every command is answered "This bot isn't set up yet." Only the names of the variables are logged. |
+| `commands_registered`, then `listening` | The bot is set up and serves its commands. |
+| `commands_not_registered` with the outcome `kept-running-for-removal-check` | Discord refused the command registration with 403 or 404, and the bot still holds this server's sign-in or story records. The deploy is healthy, every command is answered "This bot isn't set up yet", and the bot tries again once an hour. Check that the bot is still in the server and that the server ID is right. Before sign-in this was a failed deploy. |
+| `startup_failed` | The start stopped, and `stage` names the step: a refused bot token, a bot token that belongs to another Discord application (`check-token`), or a refused registration with nothing stored. A malformed value, or both Ryzome credentials at once, stops the start with a message that names the variables. |
+
+### Keeping the sign-in
+
+- Run one instance. A second running copy spends the first one's refresh token, and Ryzome then ends the sign-in. Restoring an older volume backup does the same, because the stored token has been used since. In both cases the server runs `/ryzome connect` again.
+- A volume backup holds the refresh token only sealed. It cannot be opened without the token key.
+- Changing or losing `DISCORD_RYZOME_TOKEN_KEY` ends the sign-in, and the server runs `/ryzome connect` again.
+- A new public address, such as a custom domain, changes three settings: `DISCORD_RYZOME_PUBLIC_URL`, the sign-in app's redirect address and the Interactions Endpoint URL.
+- A new bot token must be the same Discord application's. With another application's token the bot refuses to start, so that it cannot take the other application's server list for its own.
+- When it is told to stop, the bot finishes a sign-in or a token refresh that is under way first. The draining time in the table above covers it.
+
+### Stopping it
+
+Each of these is one step by the account owner: clear the Interactions Endpoint URL on the Discord application, which stops the commands and loses nothing; remove the deployment; reset the bot token; or disable the sign-in app in Ryzome, which cuts the bot off from the account. `/ryzome disconnect` in the server ends the sign-in and deletes the bot's records for it.
