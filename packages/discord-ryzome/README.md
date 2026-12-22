@@ -1,13 +1,23 @@
 # @ryzome-ai/discord-ryzome
 
-A small Discord bot that files a newsroom's story material into Ryzome bundles. It adds two slash commands to one Discord server:
+A small Discord bot that files a team's working material into Ryzome bundles: one forum post per topic in Discord, and one bundle per topic in Ryzome. It was built for newsrooms, where a topic is a story. It works the same for any team that keeps one forum post per topic and files links and documents to it. It adds two slash commands to one Discord server:
 
 - `/story new slug [section]` opens a post in the server's story forum and creates a Ryzome bundle for that story.
 - `/save link` or `/save file`, used inside a story post, adds one web link or one uploaded file to that story's bundle.
 
-The bot reaches Ryzome in one of two ways. With an API key it acts as the key's account. With "sign in with Ryzome" it holds no key: someone who may manage the server runs `/ryzome connect`, approves the bot in the browser, and the bot acts through that approval until it is ended. The second way adds a third command, `/ryzome`, and is the one meant for a newsroom's own server.
+The bot reaches Ryzome in one of two ways. With an API key it acts as the key's account. With "sign in with Ryzome" it holds no key: someone who may manage the server runs `/ryzome connect`, approves the bot in the browser, and the bot acts through that approval until it is ended. The second way adds a third command, `/ryzome`.
 
-The package is private and is not published to npm. One running copy serves one Discord server.
+What is specific to a newsroom is the wording. The command and option names (`/story new`, `slug`, `section`) and the replies, such as "Only editors can use this command", are fixed in the code. A new post gets the forum tag "Pitched" only if the forum has a tag of that name. Which role may use the commands and which forum the posts go to are settings.
+
+## Run it in your own server
+
+There is no shared bot to invite, and the package is not published to npm. One running copy serves one Discord server, so to use the bot you run your own copy:
+
+1. Create your own Discord application with a bot and install it in your server. See [Discord setup the bot expects](#discord-setup-the-bot-expects).
+2. Host the code where Discord can reach it over HTTPS. See [Running it](#running-it) and [DEPLOY.md](./DEPLOY.md).
+3. Set a Ryzome API key for the account that should own the bundles, and the IDs of your server, forum and role. See [Configuration](#configuration).
+
+Start with an API key. "Sign in with Ryzome" needs a sign-in app that a Ryzome admin registers for your copy.
 
 ## How it works
 
@@ -165,11 +175,9 @@ pnpm --filter @ryzome-ai/discord-ryzome start
 
 `GET /healthz` answers 200 without calling Discord or Ryzome. On SIGTERM the bot stops taking requests, waits up to 25 seconds for saves that are under way, and exits.
 
-The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself, see [DEPLOY.md](./DEPLOY.md).
+The bot refuses to start as the root user, before it reads any setting. Inside a container or a cloud workspace that runs as root, start it as another user. The image in this package does that by itself. [DEPLOY.md](./DEPLOY.md) has the image and the hosting settings.
 
 Run one copy only. The records are in a SQLite file, which cannot be shared between copies. With sign-in a second copy would also spend the first one's refresh token and end the sign-in.
-
-See [DEPLOY.md](./DEPLOY.md) for the container image and the hosting settings, and [PRIVACY-NOTES.md](./PRIVACY-NOTES.md) for a full list of what the bot reads, keeps, sends and logs.
 
 ## Development
 

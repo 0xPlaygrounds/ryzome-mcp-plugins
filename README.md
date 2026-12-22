@@ -17,6 +17,7 @@ The MCP server and Claude plugin offer [production OAuth sign-in for registered 
 | [`@ryzome-ai/openclaw-ryzome`](packages/openclaw-ryzome) | OpenClaw plugin adapter | [![npm](https://img.shields.io/npm/v/@ryzome-ai/openclaw-ryzome)](https://www.npmjs.com/package/@ryzome-ai/openclaw-ryzome) |
 | [`hermes-ryzome-plugin`](packages/hermes-ryzome) | Hermes Agent plugin source package. Standard Hermes install repo: [`0xPlaygrounds/hermes-ryzome-plugin`](https://github.com/0xPlaygrounds/hermes-ryzome-plugin) | [![PyPI](https://img.shields.io/pypi/v/hermes-ryzome-plugin)](https://pypi.org/project/hermes-ryzome-plugin/) |
 | [`@ryzome-ai/ryzome-claude-plugin`](packages/ryzome-claude-plugin) | Claude Code plugin with skills, agents, and hooks | [![npm](https://img.shields.io/npm/v/@ryzome-ai/ryzome-claude-plugin)](https://www.npmjs.com/package/@ryzome-ai/ryzome-claude-plugin) |
+| [`@ryzome-ai/discord-ryzome`](packages/discord-ryzome) | Discord bot that files links and files from forum posts into Ryzome bundles. Private: run your own copy | Not published |
 
 ## Architecture
 
@@ -31,6 +32,9 @@ openclaw-ryzome (OpenClaw plugin)
 hermes-ryzome (Hermes plugin)
   ├── Python Hermes plugin surface
   └── ryzome-core (shared logic via Node runner)
+
+discord-ryzome (Discord bot, not published)
+  └── ryzome-core (API client)
 ```
 
 `ryzome-core` contains the API client, 23 tools, graph builder, layout engine, and markdown formatter. The MCP server, OpenClaw plugin, and Hermes plugin all reuse that shared tool implementation.
