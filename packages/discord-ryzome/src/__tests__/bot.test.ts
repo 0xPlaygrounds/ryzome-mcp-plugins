@@ -507,6 +507,26 @@ describe("startBot with a sign-in that has been idle", () => {
 		await vi.waitFor(() => expect(refreshes(install)).toHaveLength(1));
 	});
 
+	it("leaves it alone while the server is marked missing, so a sign-in that is being cancelled is not renewed", async () => {
+		vi.useFakeTimers({
+			toFake: [...timers],
+			now: START_TIME + KEEP_ALIVE_AFTER_MS,
+		});
+
+		const { env, install, answer, guildListsAsked } =
+			await establishedInstall();
+
+		const bot = await start(env, answer);
+
+		// The first hourly run misses the server, and would refresh right after.
+		await vi.waitFor(() => expect(guildListsAsked(bot.send)).toBe(1));
+		await running?.stop(1000);
+		running = undefined;
+
+		expect(install.absences.missingSince(GUILD_ID)).toBeDefined();
+		expect(refreshes(install)).toEqual([]);
+	});
+
 	it("lets a refresh under way finish before it closes the file", async () => {
 		vi.useFakeTimers({
 			toFake: [...timers],

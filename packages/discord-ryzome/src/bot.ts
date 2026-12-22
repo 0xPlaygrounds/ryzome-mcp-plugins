@@ -252,6 +252,10 @@ async function serve(
 			});
 		}
 
+		// A server marked missing gets no weekly refresh. Its sign-in is being
+		// cancelled, and a refresh would renew it for a server the bot has left.
+		if (absences.missingSince(guildId) !== undefined) return;
+
 		await connection?.keepAlive(guildId).catch((cause: unknown) => {
 			logger.error("grant_refresh", {
 				outcome: "failed",
